@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { pixelRatioFor } from './quality.js';
 import { createPlanetMaterial } from './planetmat.js';
+import { jdFromDate, heliocentric } from './ephemeris.js';
 
 /* ============================================================
    土星 · 手势演示 —— 3D 场景
@@ -265,7 +266,7 @@ export class SpaceScene {
     this.planetTheta = 2.2;
     this.homePos = new THREE.Vector3(
       Math.sin(this.planetTheta) * 9.0,
-      0.35,
+      0,
       Math.cos(this.planetTheta) * 9.0
     );
     // 7 分钟一圈：慢到能瞄准，又不至于看不出在动
@@ -275,6 +276,9 @@ export class SpaceScene {
     this.timeScale = 0.05;
     this.paused = false;
     this.simDays = 0;
+    /* 真实星历的起点：今天。simDays 是相对今天的偏移天数，
+       行星方位角由 js/ephemeris.js 按 JPL 轨道根数算出，不再用美术摆的角度。 */
+    this.baseJd = jdFromDate(new Date());
     // 自转：约 40 秒一圈，近景时云带明显在流
     this.spinSpeed = 0.24;
     this.starMats = [];
@@ -727,7 +731,16 @@ export class SpaceScene {
       // 用 holder 承载轴倾角：里面的球只负责自转
       const holder = new THREE.Group();
       holder.rotation.z = def.tilt ?? 0;
-      holder.position.set(Math.sin(def.angle) * def.r, 0.35, Math.cos(def.angle) * def.r);
+      /* 地球的自转轴在惯性空间里是固定的（黄赤交角 23.44°），
+         所以"北半球夏天太阳直射北纬 23.5°"是算出来的，不是贴上去的。
+         场景里 +Y 是黄道北极，地轴朝场景 +Z 方向倾斜。 */
+      if (def.key === 'earth') {
+        holder.quaternion.setFromAxisAngle(
+          new THREE.Vector3(1, 0, 0),
+          23.439281 * (Math.PI / 180)
+        );
+      }
+      holder.position.set(Math.sin(def.angle) * def.r, 0, Math.cos(def.angle) * def.r);
 
       const mat = createPlanetMaterial(def, {
         // 太阳在原点：每颗行星的受光方向就是"从自己指向太阳"
@@ -940,26 +953,43 @@ export class SpaceScene {
     }
 
     if (this.p <= 0.0001) {
-      // 太阳系视角：土星沿示意轨道慢慢绕。准星靠近时自动减速，
-      // 既看得出在动，又不至于用手去追一个跑掉的目标
+      // 太阳系视角：位置由真实星历决定（轨道半径仍压缩，方位角是真的）
       const slow = this.hover ? 0.08 : 1;
       // 时间轴：按真实周期推进（地球 365.25 天、土星 29.46 年）
       const simDays = this.paused ? 0 : dt * this.timeScale * 365.25;
-      this.simDays += simDays;
-      this.planetTheta += ((Math.PI * 2) / 10759) * simDays * slow;
-      this.homePos.set(
-        Math.sin(this.planetTheta) * 9.0,
-        0.35,
-        Math.cos(this.planetTheta) * 9.0
-      );
+      this.simDays += simDays * slow;
+
+      /* 真实星历：JPL 近似轨道根数 + 开普勒方程，1800–2050 年有效。
+         画面里的半径仍是压缩过的（否则内行星挤成一团），但方位角与相位是真的：
+         时间轴拖到冲日那天，土星、地球、太阳会排成一条线。 */
+      const jd = this.baseJd + this.simDays;
+      const sat = heliocentric('saturn', jd);
+      if (sat) {
+        this.planetTheta = Math.atan2(sat.x, sat.y);
+        this.homePos.set(
+          (sat.x / sat.r) * 9.0,
+          0,
+          (sat.y / sat.r) * 9.0
+        );
+      }
       this._applyOrbitCamera();
       this.saturnGroup.position.copy(this.homePos);
 
       // 自转跟着时间轴一起加快，但限幅：再快就成频闪了
       const spinK = Math.min(6, 1 + this.timeScale * 20);
       for (const pl of this.planets) {
-        pl.angle += pl.angPerDay * simDays;
-        pl.holder.position.set(Math.sin(pl.angle) * pl.r, 0.35, Math.cos(pl.angle) * pl.r);
+        const eph = heliocentric(pl.key, jd);
+        if (eph) {
+          // 黄道坐标 (x, y) → 场景地平坐标 (x, z)
+          pl.angle = Math.atan2(eph.x, eph.y);
+          pl.holder.position.set(
+            (eph.x / eph.r) * pl.r,
+            0,
+            (eph.y / eph.r) * pl.r
+          );
+          // 受光方向随位置更新（否则拖时间轴后行星还是按旧方向打光）
+          pl.mat.uniforms.uSunDir.value.copy(pl.holder.position).normalize().negate();
+        }
         pl.mesh.rotation.y += dt * pl.spin * spinK;
       }
     } else {
