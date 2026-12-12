@@ -1445,7 +1445,7 @@ body.surface:not(.top):not(.below):not(.titan):not(.ground):not(.under):not(.dee
   object-fit: cover;
   transform: scaleX(-1);
 }
-.cam video { opacity: .55; filter: saturate(.55) contrast(1.05); }
+.cam video { opacity: 0; } /* 只显示手部骨架，不放摄像头画面（隐私 + 更干净） */
 .cam-off {
   position: absolute; inset: 0;
   display: grid; place-items: center;
@@ -1764,6 +1764,34 @@ button:disabled { opacity: .45; pointer-events: none; }
 }
 .time-play:hover { color: var(--gold); border-color: var(--gold-dim); }
 .time-play.paused { color: var(--gold); border-color: var(--gold-dim); }
+/* 时间滑杆：细金线，拖到某一天 */
+.time-scrub-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; width: 100%; min-width: 260px; }
+.time-scrub {
+  flex: 1;
+  -webkit-appearance: none; appearance: none;
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, rgba(224,188,114,.55), rgba(224,188,114,.20));
+  outline: none; cursor: pointer;
+}
+.time-scrub::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: #e0bc72; border: none;
+  box-shadow: 0 0 0 3px rgba(224,188,114,.18);
+  cursor: grab;
+}
+.time-scrub::-moz-range-thumb {
+  width: 12px; height: 12px; border: none; border-radius: 50%;
+  background: #e0bc72; box-shadow: 0 0 0 3px rgba(224,188,114,.18);
+}
+.time-today {
+  font-size: 10.5px; letter-spacing: .06em;
+  color: rgba(232,237,247,.62);
+  background: rgba(255,255,255,.05);
+  border: 1px solid rgba(160,190,235,.16);
+  border-radius: 6px; padding: 2px 7px; cursor: pointer;
+}
+.time-today:hover { color: #e0bc72; border-color: rgba(224,188,114,.45); }
 .time-date {
   color: var(--ink);
   font-variant-numeric: tabular-nums;

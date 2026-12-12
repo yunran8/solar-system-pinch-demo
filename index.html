@@ -287,6 +287,11 @@
     <button type="button" class="scale-opt" data-years="2" title="1 秒 = 2 年">2 年/秒</button>
   </div>
   <span class="time-date" id="timeDate">2026-12-12</span>
+  <div class="time-scrub-row">
+    <input type="range" id="timeScrub" class="time-scrub" min="-10958" max="10958" step="1" value="0"
+           aria-label="拖动时间轴到指定日期" title="拖动：改日期（+30 年 / −30 年）" />
+    <button type="button" id="timeToday" class="time-today" title="回到今天">今天</button>
+  </div>
   <div class="tool-row">
     <button type="button" id="shareBtn" class="tool-btn">复制视角链接</button>
     <button type="button" id="posterBtn" class="tool-btn">导出海报</button>

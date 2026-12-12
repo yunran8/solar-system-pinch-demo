@@ -147,6 +147,8 @@ const els = {
   noteSource: $('noteSource'),
   timeBar: $('timeBar'),
   timePlay: $('timePlay'),
+  timeScrub: $('timeScrub'),
+  timeToday: $('timeToday'),
   timeSeg: $('timeSeg'),
   timeDate: $('timeDate'),
   shareBtn: $('shareBtn'),
@@ -424,6 +426,7 @@ const TIME_SPEEDS = [0.05, 0.5, 2];
 const EPOCH_MS = Date.now();
 let timeSpeed = TIME_SPEEDS[0];
 let lastTimeUiAt = 0;
+let draggingTime = false; // 滑杆拖拽中：不要回写 value，否则手感会跳
 
 function timeDateText() {
   const d = new Date(EPOCH_MS + scene.simDays * 86400000);
@@ -449,6 +452,11 @@ function syncTimeUI() {
   for (const b of els.timeSeg?.querySelectorAll('.scale-opt') ?? []) {
     b.classList.toggle('on', Number(b.dataset.years) === timeSpeed);
   }
+  // 滑杆跟着时间走（拖拽中不要回写，否则手感会跳）
+  if (els.timeScrub && !draggingTime) {
+    const v = String(Math.round(scene.simDays));
+    if (els.timeScrub.value !== v) els.timeScrub.value = v;
+  }
 }
 
 els.timePlay?.addEventListener('click', () => {
@@ -464,6 +472,28 @@ els.timeSeg?.addEventListener('click', (e) => {
   syncTimeUI();
 });
 
+/* 时间滑杆：拖到某一天。范围 ±30 年（≈10958 天），拖动时先暂停，松手不自动继续，
+   避免"刚拖到冲日又被时间推走"。 */
+
+function setSimDays(days) {
+  scene.simDays = days;
+  if (!scene.paused) scene.setTimePaused(true);
+  syncTimeUI();
+}
+
+els.timeScrub?.addEventListener('input', (e) => {
+  draggingTime = true;
+  setSimDays(Number(e.target.value) || 0);
+});
+
+els.timeScrub?.addEventListener('change', () => {
+  draggingTime = false;
+});
+
+els.timeToday?.addEventListener('click', () => {
+  setSimDays(0);
+  if (els.timeScrub) els.timeScrub.value = '0';
+});
 /* ---------------- 复制当前视角 / 导出海报 ---------------- */
 
 /** 当前视角的分享链接：已经有 URL 参数体系（?planet=&level=&ground=），直接复用 */

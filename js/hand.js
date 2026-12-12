@@ -411,7 +411,7 @@ export class HandTracker {
       this.pose === 'fist' ? '#f0a8a8' : 'rgba(150, 196, 255, 0.85)';
 
     ctx.lineWidth = Math.max(1.4, W / 190);
-    ctx.strokeStyle = 'rgba(120, 170, 240, 0.30)';
+    ctx.strokeStyle = 'rgba(130, 180, 245, 0.55)';
     ctx.beginPath();
     for (const [a, b] of CONNECTIONS) {
       const p0 = P(a);
@@ -427,7 +427,7 @@ export class HandTracker {
       const isTip = tips.has(i);
       ctx.beginPath();
       ctx.arc(x, y, isTip ? 5 : 2.2, 0, Math.PI * 2);
-      ctx.fillStyle = isTip && this.pose !== 'none' ? accent : 'rgba(140, 186, 245, 0.7)';
+      ctx.fillStyle = isTip && this.pose !== 'none' ? accent : 'rgba(165, 205, 250, 0.92)';
       ctx.fill();
     }
   }
