@@ -328,6 +328,17 @@ async function main() {
     report.checks.note_modal = noteCheck;
     console.log('noteModal:', JSON.stringify(noteCheck));
 
+    // 4b4. 金星：云下再往下是真地表（程序化玄武岩平原，来源牌如实标注"无实测地形"）
+    await navigate(`${BASE}/?auto=mouse&planet=venus&level=4&static=1`, 4200);
+    const venusGround = await ev(`(() => ({
+      body: document.body.className,
+      badge: document.getElementById('terrainBadge').hidden ? null : document.getElementById('terrainBadgeTitle').textContent,
+      marks: [...document.querySelectorAll('#marks .mark .m-k')].map((e) => e.textContent),
+    }))()`);
+    report.checks.venus_ground = venusGround;
+    console.log('venusGround:', JSON.stringify(venusGround));
+    await shot('venus-surface.png');
+
     // 4c. 月球知识卡：落地自动亮小卡；地表最后一处「看资料」打开完整卡
     await navigate(`${BASE}/?auto=mouse&ground=moon&static=1`, 3800);
     const moonCard = await ev(`(() => {
@@ -343,6 +354,9 @@ async function main() {
           type: e.tagName,
         })),
         earthBadge: !document.getElementById('terrainBadge').hidden,
+        // 月球地表现在会挂"程序化地表 · 月海与高地坑原"的来源牌；
+        // 这里真正要断言的是「没误挂地球 360° 全景牌」，不是「没有任何牌子」
+        badgeTitle: document.getElementById('terrainBadgeTitle').textContent,
       };
       marks[0]?.click();
       const fill = document.querySelector('#moonCard .moon-size-fill');
@@ -440,6 +454,8 @@ async function main() {
           noteCheck?.closed === true,
       ],
       ['phobos near-field rocks', (phobosDem?.rockGroups ?? 0) >= 3],
+      ['venus surface reachable', venusGround?.body?.includes('ground') && (venusGround?.marks?.length ?? 0) === 4],
+      ['venus surface labeled procedural', String(venusGround?.badge ?? '').includes('程序化')],
       ['io near-field rocks', (demResults.io?.rockGroups ?? 0) >= 3],
       ['europa near-field rocks', (demResults.europa?.rockGroups ?? 0) >= 3],
       ['enceladus near-field rocks', (demResults.enceladus?.rockGroups ?? 0) >= 3],
@@ -459,7 +475,7 @@ async function main() {
       ['moon card title', moonCard?.title === '月球'],
       ['moon card 10 facts', moonCard?.facts === 10],
       ['moon card size bars', (moonCard?.sizeRows?.length ?? 0) === 2 && (moonCard?.fillWidth ?? 0) > 1],
-      ['moon no earth pano badge', moonCard?.earthBadge === false],
+      ['moon no earth pano badge', !String(moonCard?.badgeTitle ?? '').includes('360°')],
       ['moon card closes on fist', moonGesture?.fist === null],
       ['moon card keeps on pinch', moonGesture?.pinch === 'moon' && moonGesture?.openHand === 'moon'],
       ['gesture modal pinch', gesture?.modalKeepsOnPinch === true],

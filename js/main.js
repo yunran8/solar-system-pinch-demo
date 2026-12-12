@@ -145,6 +145,12 @@ const els = {
   noteTitle: $('noteTitle'),
   noteBody: $('noteBody'),
   noteSource: $('noteSource'),
+  timeBar: $('timeBar'),
+  timePlay: $('timePlay'),
+  timeSeg: $('timeSeg'),
+  timeDate: $('timeDate'),
+  shareBtn: $('shareBtn'),
+  posterBtn: $('posterBtn'),
 };
 
 /* ---------------- 全局错误可见化 ---------------- */
@@ -335,6 +341,10 @@ window.__demo = {
   grounds,
   cloudDecks,
   underClouds,
+  // 验收用：时间轴与海报（不点按钮也能检查）
+  shareURL,
+  buildPosterCanvas,
+  timeState: () => ({ simDays: scene.simDays, timeScale: scene.timeScale, paused: scene.paused }),
 };
 // 云顶的渲染问题（着色器编译失败 / 后期不可用）直接弹到屏幕上，别只躺在 console 里
 surface.onError = (msg) => {
@@ -405,6 +415,191 @@ function setScaleScheme(scheme) {
 for (const b of els.scaleOpts) {
   b.addEventListener('click', () => setScaleScheme(b.dataset.scheme));
 }
+
+/* ---------------- 时间轴 ----------------
+   真实公转周期推进：地球 365.25 天一圈、土星 29.46 年一圈。
+   三档速度是"每秒推进多少年"，日期只是把推进量换算成日历，不假装有星历精度。 */
+const TIME_SPEEDS = [0.05, 0.5, 2];
+const EPOCH_MS = Date.now();
+let timeSpeed = TIME_SPEEDS[0];
+let lastTimeUiAt = 0;
+
+function timeDateText() {
+  const d = new Date(EPOCH_MS + scene.simDays * 86400000);
+  const p = (n) => String(n).padStart(2, '0');
+  const y = d.getFullYear();
+  const txt = `${y}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  // 一年以上加"年"提示，让"土星才走 1/29 圈"这件事有参照
+  const orbits = scene.simDays / 365.25;
+  return orbits >= 1 ? `${txt}　地球已绕 ${orbits.toFixed(1)} 圈` : txt;
+}
+
+function syncTimeUI() {
+  if (!els.timeBar) return;
+  if (els.timeDate) {
+    const txt = timeDateText();
+    if (els.timeDate.textContent !== txt) els.timeDate.textContent = txt;
+  }
+  if (els.timePlay) {
+    els.timePlay.textContent = scene.paused ? '▶' : '❚❚';
+    els.timePlay.classList.toggle('paused', scene.paused);
+    els.timePlay.setAttribute('aria-label', scene.paused ? '继续时间' : '暂停时间');
+  }
+  for (const b of els.timeSeg?.querySelectorAll('.scale-opt') ?? []) {
+    b.classList.toggle('on', Number(b.dataset.years) === timeSpeed);
+  }
+}
+
+els.timePlay?.addEventListener('click', () => {
+  scene.setTimePaused(!scene.paused);
+  syncTimeUI();
+});
+
+els.timeSeg?.addEventListener('click', (e) => {
+  const b = e.target.closest('.scale-opt');
+  if (!b) return;
+  timeSpeed = Number(b.dataset.years) || TIME_SPEEDS[0];
+  scene.setTimeScale(timeSpeed);
+  syncTimeUI();
+});
+
+/* ---------------- 复制当前视角 / 导出海报 ---------------- */
+
+/** 当前视角的分享链接：已经有 URL 参数体系（?planet=&level=&ground=），直接复用 */
+function shareURL() {
+  const q = new URLSearchParams();
+  const lv = Math.max(0, scene.settledLevel ?? 0);
+  if (viewMode === 'ground' && groundPinned) q.set('ground', groundKey);
+  else if (viewMode === 'titan') q.set('moon', 'titan');
+  else if (lv > 0 && activePlanet?.id) {
+    q.set('planet', activePlanet.id);
+    q.set('level', String(lv));
+  }
+  q.set('auto', 'mouse');
+  return `${location.origin}${location.pathname}?${q.toString()}`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // 非 https / 无权限时退回 textarea + execCommand
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.append(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+els.shareBtn?.addEventListener('click', async () => {
+  const url = shareURL();
+  const ok = await copyText(url);
+  toast(ok ? '链接已复制，粘到浏览器就能回到这一层' : `复制失败，手动复制：${url}`, 3200);
+});
+
+/** 导出当前画面为一张带标题/来源的海报（PNG） */
+function buildPosterCanvas() {
+  // 太阳系视角画在 els.canvas（SpaceScene 自己的 renderer），
+  // 其余层画在 els.surfaceCanvas 上——抓错画布会得到一张纯黑底图。
+  const isSpace = viewMode === 'space';
+  // 先同步渲染一帧，保证画布缓冲里是当前画面（合成之后 WebGL 缓冲会被清掉）
+  try {
+    const sc = isSpace ? scene : activeScene();
+    sc?.update?.(0.0001);
+  } catch (err) {
+    console.warn('[poster] 渲染失败', err);
+  }
+  const src = (isSpace ? scene.renderer : surface.renderer).domElement;
+  const w = src.width;
+  const h = src.height;
+  if (!w || !h) return null;
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext('2d');
+  ctx.drawImage(src, 0, 0, w, h);
+
+  const s = w / 1600; // 以 1600 宽为设计基准
+  const title = els.titleName?.textContent ?? '太阳系';
+  const en = els.titleEn?.textContent ?? '';
+  const date = timeDateText().split('　')[0];
+
+  // 底部压暗，保证文字可读
+  const grad = ctx.createLinearGradient(0, h - 240 * s, 0, h);
+  grad.addColorStop(0, 'rgba(3,6,12,0)');
+  grad.addColorStop(1, 'rgba(3,6,12,0.86)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, h - 240 * s, w, 240 * s);
+  // 顶部也压一点：亮画面（冰原 / 雪坡）上左上角的小字会看不见
+  const topGrad = ctx.createLinearGradient(0, 0, 0, 150 * s);
+  topGrad.addColorStop(0, 'rgba(3,6,12,0.55)');
+  topGrad.addColorStop(1, 'rgba(3,6,12,0)');
+  ctx.fillStyle = topGrad;
+  ctx.fillRect(0, 0, w, 150 * s);
+
+  ctx.textBaseline = 'alphabetic';
+  // 亮画面（冰面 / 雪地）上白字会糊掉，统一加一层软阴影
+  ctx.shadowColor = 'rgba(2, 4, 8, 0.72)';
+  ctx.shadowBlur = 10 * s;
+  ctx.fillStyle = '#f2ede3';
+  ctx.font = `600 ${Math.round(40 * s)}px "Microsoft YaHei", system-ui, sans-serif`;
+  ctx.fillText(title, 48 * s, h - 92 * s);
+  ctx.fillStyle = 'rgba(224,188,114,0.92)';
+  ctx.font = `500 ${Math.round(13 * s)}px "Microsoft YaHei", system-ui, sans-serif`;
+  ctx.fillText(en || 'SOLAR SYSTEM', 50 * s, h - 66 * s);
+  ctx.fillStyle = 'rgba(190,198,212,0.78)';
+  ctx.font = `400 ${Math.round(14 * s)}px "Microsoft YaHei", system-ui, sans-serif`;
+  ctx.fillText(`太阳系 · 手势演示　${date}`, 50 * s, h - 34 * s);
+
+  // 来源：地表场景用左下角来源牌的文案，其它层用通用数据来源
+  const badge = els.terrainBadge && !els.terrainBadge.hidden ? els.terrainBadgeTitle?.textContent : '';
+  ctx.fillStyle = 'rgba(150,158,172,0.7)';
+  ctx.font = `400 ${Math.round(12 * s)}px "Microsoft YaHei", system-ui, sans-serif`;
+  ctx.textAlign = 'right';
+  ctx.fillText(
+    badge ? `数据 · ${badge}` : '数据 · NASA NSSDCA / USGS Astrogeology',
+    w - 48 * s,
+    h - 34 * s
+  );
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(160,168,182,0.55)';
+  ctx.fillText('yunran8.github.io/solar-system-pinch-demo', 48 * s, 46 * s);
+  return cv;
+}
+
+function exportPoster() {
+  const cv = buildPosterCanvas();
+  if (!cv) {
+    toast('画面还没准备好，稍等一下再试', 2200);
+    return;
+  }
+  const date = timeDateText().split('　')[0];
+  const name = `solar-${activePlanet?.id ?? 'system'}-${date}.png`;
+  cv.toBlob((blob) => {
+    if (!blob) {
+      toast('海报生成失败', 2200);
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('海报已导出', 1800);
+  }, 'image/png');
+}
+
+els.posterBtn?.addEventListener('click', exportPoster);
 
 function setMode(next) {
   mode = next;
@@ -1397,13 +1592,16 @@ function applyView(next) {
     ));
     buildMarks(titanMarks, markCtx('地表'));
   }
-  // 真实数据来源牌：任意 DEM 地表 / 地球 360° / 地球真实云图
+  // 真实数据来源牌：任意 DEM 地表 / 地球 360° / 地球真实云图 / 程序化地表（如实标注）
   if (els.terrainBadge) {
     const hf = next === 'ground' && groundPinned ? GROUND_CFG[groundKey]?.heightfield : null;
+    const groundCfg = next === 'ground' ? GROUND_CFG[groundKey] : null;
     // 地球自己的地表才挂 360° 实景牌；从地球进月球时 groundPinned 为 true，不能误挂
     const isEarthPano = next === 'ground' && !groundPinned && groundKey === 'earth';
     const isEarthCloud = next === 'top' && activePlanet?.id === 'earth';
-    els.terrainBadge.hidden = !(hf || isEarthPano || isEarthCloud);
+    // 没有实测数据的地表（金星 / 水星 / 火星…）也挂牌子，写明"这是程序化的"
+    const proc = !hf && !isEarthPano && groundCfg && (groundCfg.landformLabel || groundCfg.badgeTitle) ? groundCfg : null;
+    els.terrainBadge.hidden = !(hf || isEarthPano || isEarthCloud || proc);
     if (hf) {
       if (els.terrainBadgeTitle) els.terrainBadgeTitle.textContent = hf.sourceTitle ?? '实测地形 · NASA / USGS';
       if (els.terrainBadgeNote) els.terrainBadgeNote.textContent = hf.sourceNote ?? hf.credit ?? '';
@@ -1413,6 +1611,17 @@ function applyView(next) {
     } else if (isEarthCloud) {
       if (els.terrainBadgeTitle) els.terrainBadgeTitle.textContent = '真实云图 · NASA Blue Marble Clouds';
       if (els.terrainBadgeNote) els.terrainBadgeNote.textContent = '4096×2048 全球云量合成 · 3 层视差 · Solar System Scope CC BY 4.0';
+    } else if (proc) {
+      // 程序化地表：标题直接写"这块地长什么样"，把知识卡上的描述搬到场景里
+      if (els.terrainBadgeTitle) {
+        els.terrainBadgeTitle.textContent = proc.landformLabel
+          ? `程序化地表 · ${proc.landformLabel}`
+          : (proc.badgeTitle ?? '程序化地表 · 无实测地形');
+      }
+      if (els.terrainBadgeNote) {
+        els.terrainBadgeNote.textContent =
+          proc.badgeNote ?? '无实测地形：按 NASA / USGS 影像与地质资料重建，米级细节为程序化补足';
+      }
     }
   }
   pulseTitle();
@@ -1493,23 +1702,46 @@ function updateSkyMoons(px, py) {
     el.classList.remove('hide');
     const near = Math.hypot(p.x - px, p.y - py) < 58;
     el.classList.toggle('near', near || hoverMoon === el.dataset.id);
-    el.style.transform = `translate3d(${p.x + 22}px, ${p.y.toFixed(1)}px, 0) translateY(-50%)`;
+    // 名字落在盘子右侧外面：盘子多大就让开多大，别压在自己那颗卫星上
+    const gap = (Number.isFinite(p.radiusPx) ? p.radiusPx : 24) + 12;
+    el.style.transform = `translate3d(${(p.x + gap).toFixed(1)}px, ${p.y.toFixed(1)}px, 0) translateY(-50%)`;
   }
 }
 
-function moonNear(px, py, radius = 95) {
+function moonNear(px, py, radius = null) {
   const sc = activeScene();
   if (!sc || typeof sc.project !== 'function') return null;
   // 必须用"当前这颗行星"的卫星：cardPlanet 是加载时的快照（永远是土星）
   for (const m of activePlanet?.moons ?? cardPlanet?.moons ?? []) {
     const p = sc.project('moon:' + m.id) ?? { visible: false };
-    if (p.visible && Math.hypot(p.x - px, p.y - py) < radius) return m;
+    if (!p.visible) continue;
+    // 命中范围 = 卫星在屏幕上的真实半径 + 一点容差；
+    // 只有拿不到半径时才退回调用方给的固定像素
+    const reach = radius ?? (Number.isFinite(p.radiusPx) ? p.radiusPx * 1.45 + 12 : 60);
+    if (Math.hypot(p.x - px, p.y - py) < reach) return m;
   }
   return null;
 }
 
 function moonAt(px, py) {
-  return moonNear(px, py, 95);
+  // 半径给足：卫星本体只有几十像素，差一点就会误点到背后的行星
+  return moonNear(px, py);
+}
+
+/** 点在卫星本体或它的名牌上（DOM 名牌比球体大得多，先量它） */
+function moonAtPoint(px, py) {
+  const hit = els.skyMoons?.querySelectorAll?.('.sky-moon');
+  if (hit) {
+    for (const el of hit) {
+      if (el.classList.contains('hide')) continue;
+      const r = el.getBoundingClientRect();
+      const pad = 10;
+      if (px >= r.left - pad && px <= r.right + pad && py >= r.top - pad && py <= r.bottom + pad) {
+        return (activePlanet?.moons ?? []).find((m) => m.id === el.dataset.id) ?? null;
+      }
+    }
+  }
+  return moonAt(px, py);
 }
 
 function openMoon(m) {
@@ -2008,7 +2240,7 @@ function gestureAction(pose) {
     const hasNext = chain.length > 2;
 
     if (pose === 'pinch') {
-      const m = moonNear(px, py, 82);
+      const m = moonNear(px, py);
       if (m) {
         moonSel = m;
         armed = true;
@@ -2074,7 +2306,7 @@ function gestureAction(pose) {
   if (viewMode === 'closeup' && pose === 'pinch') {
     const px = cur.x * view.w;
     const py = cur.y * view.h;
-    const m = moonNear(px, py, 95);
+    const m = moonNear(px, py);
     if (m) {
       moonSel = m;
       armed = true;
@@ -2094,11 +2326,10 @@ function gestureAction(pose) {
       toast('已选中土星：张开手掌进入下一层', 2200);
       return;
     }
-    // 环上 / 空白处：既不选中也不解锁
+    // 环上 / 空白处：既不选中也不解锁，也不弹提示（点空白不该有反应）
     armed = false;
     armedOnBody = false;
     cmdLockUntil = performance.now() + 350;
-    toast('准星要压在土星本体上再捏合（环上不算）', 2000);
     return;
   }
 
@@ -2184,16 +2415,21 @@ window.addEventListener('mousemove', (e) => {
   target.y = e.clientY / view.h;
 });
 
-window.addEventListener('pointerdown', (e) => {
+/* 场景点击：鼠标直接调；触屏要等"抬起且没移动"才算点击，否则拖动环视会误触发 */
+function handleSceneClick(x, y, button, targetEl) {
   if (mode === 'hand') return;
-  if (e.target.closest('button')) return;
+  // 合成事件（测试脚本）可能没有 Element 目标，退回 body，别让 closest 抛错
+  const hitEl = targetEl instanceof Element ? targetEl : document.body;
+  if (hitEl.closest('button')) return;
   // 面板里的点击（画质一行、按钮）不触发场景动作
-  if (e.target.closest('#panel')) return;
+  if (hitEl.closest('#panel')) return;
   // 资料卡上的点击不触发层级跳转
-  if (e.target.closest('#dossier')) return;
+  if (hitEl.closest('#dossier')) return;
   // 知识点浮层是模态的：点在它上面（背板）只负责关闭，别同时退回上一层
-  if (e.target.closest('#compare, #density, #air, #ring, #inside, #wind, #orbit')) return;
-  if (e.target.closest('.sky-moon')) return;
+  if (hitEl.closest('#compare, #density, #air, #ring, #inside, #wind, #orbit, #note, #moonCard')) return;
+  if (hitEl.closest('.sky-moon')) return;
+  // 时间轴 / 分享按钮所在的浮条
+  if (hitEl.closest('#timeBar')) return;
 
   // 土卫六地表 / 水星近景：任意点击 = 返回
   if (viewMode === 'titan') {
@@ -2201,13 +2437,17 @@ window.addEventListener('pointerdown', (e) => {
     return;
   }
   if (viewMode === 'planet') {
-    if (closeupScene && closeupScene.hitTest(e.clientX, e.clientY).hit) {
-      doOpen();
-    } else {
-      const chain = viewChain(activePlanet?.id);
-      const nextName = LAYER_LABEL[chain[2]] ?? '下一层';
-      toast('点星球 = 进入' + nextName + '　｜　右键 / Esc = 退回太阳系', 1900);
+    // 先看是不是点在卫星（本体或它的名牌）上：以前这里只判星球本体，
+    // 点卫星会被判成"点了行星"，于是打开了云顶
+    const mm = moonAtPoint(x, y);
+    if (mm) {
+      openMoon(mm);
+      return;
     }
+    if (closeupScene && closeupScene.hitTest(x, y).hit) {
+      doOpen();
+    }
+    // 点空白：什么都不做
     return;
   }
   // 云下 / 行星地表：点空白 = 退回（和近景的"点星球才进去"区分开）
@@ -2237,13 +2477,13 @@ window.addEventListener('pointerdown', (e) => {
 
   // 近景层：先看是不是点在卫星上，再看是不是点在土星本体上（点空白不动作）
   if (viewMode === 'closeup') {
-    const m = moonAt(e.clientX, e.clientY);
+    const m = moonAtPoint(x, y);
     if (m) {
       openMoon(m);
       return;
     }
-    if (surface.hitTest(e.clientX, e.clientY).hit) doOpen();
-    else toast('点土星本体 = 进入　｜　点卫星名 = 查看卫星', 1800);
+    if (surface.hitTest(x, y).hit) doOpen();
+    // 点空白：什么都不做（以前会弹提示，像画面上有个隐形按钮）
     return;
   }
 
@@ -2251,14 +2491,52 @@ window.addEventListener('pointerdown', (e) => {
   if (now < cmdLockUntil) return;
 
   let done = false;
-  if (e.button === 2) done = doBack();
-  else if (e.button === 0) {
+  if (button === 2) done = doBack();
+  else if (button === 0) {
     const lv = scene.settledLevel;
-    if (lv === 0) done = doSelect('mouse');
-    else if (lv === 1 || lv === 2) done = doOpen();
+    if (lv === 0) {
+      // 触屏轻点时准星没移动过，overPlanet 还是上一帧的值：按点击位置重算一次
+      const probe = scene.pickPlanet(x, y);
+      overPlanet = !!probe.hit;
+      overPlanetId = probe.hit ? probe.id : null;
+      overPlanetName = overPlanetId ? (getPlanet(overPlanetId)?.name ?? null) : null;
+      // 点在空白处（没有行星）：什么都不做，也不弹提示
+      if (!probe.hit) return;
+      done = doSelect('mouse');
+    } else if (lv === 1 || lv === 2) done = doOpen();
     else done = doBack();
   }
   if (done) cmdLockUntil = now + 500;
+}
+
+/* 触屏：拖动 = 环视，轻点 = 点击。用一个很小的位移/时长阈值区分两者 */
+let touchStart = null;
+
+window.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') {
+    touchStart = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
+    return;
+  }
+  handleSceneClick(e.clientX, e.clientY, e.button, e.target);
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'touch' || mode === 'hand') return;
+  target.x = e.clientX / view.w;
+  target.y = e.clientY / view.h;
+  if (touchStart) {
+    touchStart.moved = Math.max(
+      touchStart.moved,
+      Math.hypot(e.clientX - touchStart.x, e.clientY - touchStart.y)
+    );
+  }
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (e.pointerType !== 'touch' || !touchStart) return;
+  const tap = touchStart.moved < 14 && performance.now() - touchStart.t < 500;
+  touchStart = null;
+  if (tap) handleSceneClick(e.clientX, e.clientY, 0, e.target);
 });
 
 window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -2276,7 +2554,13 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === ' ' || e.key === 'Enter') {
     e.preventDefault();
     const lv = scene.settledLevel;
-    if (lv === 0) doSelect('mouse');
+    if (lv === 0) {
+      // 键盘：按准星当前位置重算一次悬停，避免上一帧的 overPlanet 不新鲜
+      const probe = scene.pickPlanet(cur.x * view.w, cur.y * view.h);
+      overPlanet = !!probe.hit;
+      overPlanetId = probe.hit ? probe.id : null;
+      doSelect('mouse');
+    }
     else doOpen();
   } else if (e.key === 'Escape' || e.key === 'Backspace') {
     e.preventDefault();
@@ -2597,7 +2881,7 @@ function tick(now) {
 
   if (viewMode === 'closeup') {
     // 近景层：准星靠近卫星时冻结环视
-    const overMoon = moonNear(px, py, 95);
+    const overMoon = moonNear(px, py);
     if (hoverMoon || overMoon) surface.holdLook();
     else surface.look(cur.x, cur.y);
     surface.update(dt);
@@ -2606,7 +2890,7 @@ function tick(now) {
     const isSaturn = activePlanet?.id === 'saturn';
     const sc = isSaturn ? clouds : activeScene();
     if (sc) {
-      const overMoon = moonNear(px, py, 95);
+      const overMoon = moonNear(px, py);
       if (hoverMoon || overMoon) sc.holdLook();
       else sc.look(cur.x, cur.y);
       sc.update(dt);
@@ -2619,7 +2903,7 @@ function tick(now) {
     updateMarks(below);
   } else if (viewMode === 'planet') {
     // 近景层：准星靠近卫星时冻结环视
-    const overMoon = moonNear(px, py, 95);
+    const overMoon = moonNear(px, py);
     if (hoverMoon || overMoon) getCloseup().holdLook();
     else getCloseup().look(cur.x, cur.y);
     getCloseup().update(dt);
@@ -2728,6 +3012,16 @@ function tick(now) {
   // 大小比例开关只在太阳系那一层有意义，进到土星里就收起来
   const hideScale = !(viewMode === 'space' && lv === 0);
   if (els.scaleSwitch.hidden !== hideScale) els.scaleSwitch.hidden = hideScale;
+  // 时间轴同理：只有太阳系视角里行星真的在公转，别的层收起来
+  if (els.timeBar && els.timeBar.hidden !== hideScale) {
+    els.timeBar.hidden = hideScale;
+    if (!hideScale) syncTimeUI();
+  }
+  // 日期每 150ms 刷一次就够，不必每帧写 DOM
+  if (!hideScale && now - lastTimeUiAt > 150) {
+    lastTimeUiAt = now;
+    syncTimeUI();
+  }
 
   // 提示
   if (viewMode === 'planet') {
@@ -2941,11 +3235,11 @@ requestAnimationFrame(tick);
   }
 }
 
-// 开场读文案这几秒，先把手部模型预取进浏览器缓存（省掉首次点击时的一大段等待）
-window.setTimeout(() => {
-  try {
-    const conn = navigator.connection;
-    if (conn && /(^|-)2g$/.test(conn.effectiveType || '')) return;
-    if (!els.intro.classList.contains('gone')) tracker.prefetch();
-  } catch (e) { /* 忽略 */ }
-}, 4000);
+/* 手部模型 7.5 MB：不再开机就偷偷下载，改成"鼠标移到开启按钮上"才预取。
+   这样首屏只剩太阳系本身（约 5 MB），点开手势时也不会多等一次网络往返。
+   真正点按钮时 startHand() 里还会 prefetch 一次（已预取过就立刻返回）。 */
+for (const el of [els.startCam, els.modeBtn]) {
+  if (!el) continue;
+  el.addEventListener('pointerenter', () => tracker.prefetch(), { once: true });
+  el.addEventListener('touchstart', () => tracker.prefetch(), { once: true, passive: true });
+}

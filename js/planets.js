@@ -160,6 +160,54 @@ export const PLANETS = {
       ],
     },
 
+    /* 金星的地表：云下再往下就是它。这里没有可用的实测 DEM
+       （Magellan 雷达分辨率约 100–300 m，做不出第一人称地形），
+       所以是程序化玄武岩平原，颜色按 Venera 13/14 的实景影像校准。 */
+    ground: {
+      title: '金星 · 地表',
+      en: 'SURFACE',
+      lead: '92 个大气压、464 °C、几乎无风——人类只在照片里见过这里。',
+      marks: [
+        {
+          anchor: 'sky',
+          label: '天空',
+          value: '橙黄 · 看不见太阳',
+          detail: [
+            '硫酸云把阳光散射成均匀的橙黄色，看不到太阳圆面，也没有明确的昼夜和影子。',
+            '金星 7 号 1970 年在这里软着陆，是第一个从金星表面传回数据的探测器。',
+          ],
+        },
+        {
+          anchor: 'haze',
+          label: '气压',
+          value: '92 巴 · 约海下 900 米',
+          detail: [
+            '92 个大气压相当于地球海面下 900 米，任何探测器都被这个压强和 464 °C 夹击。',
+            '苏联金星 13 号 1982 年在表面工作 127 分钟，是存活最久的一个。',
+          ],
+        },
+        {
+          anchor: 'ground',
+          label: '地表',
+          value: '464 °C · 玄武岩平原',
+          detail: [
+            '地表以玄武岩平原为主，雷达已辨认出上千座火山，其中数百座可能仍在活动。',
+            '没有液态水，岩石几乎不风化；地貌主要靠火山喷发和地壳挤压改写。',
+          ],
+        },
+        {
+          anchor: 'far',
+          label: '远处',
+          value: '马克斯韦尔山 11 km',
+          detail: [
+            '马克斯韦尔山高出平均半径约 11 km，是金星最高点，比珠峰还高。',
+            '金星没有板块运动，这些高地是地壳被挤压推覆堆起来的，所以特别陡。',
+            '场景里远处那道带尖顶、拖着一条山脊的高地就是它（高度按近景可读的尺度缩了，方向与成因不变）。',
+          ],
+        },
+      ],
+    },
+
     source: 'NASA NSSDCA',
     sourceDate: '2024-10',
   },
@@ -651,13 +699,14 @@ export const PLANETS = {
         facts: [
           ['半径', '788 km'],
           ['轨道周期', '8.71 天'],
+          ['标志', '梅萨峡谷 · 长约 1,500 km'],
           ['表面', '冰与岩石，断层崖绵延上千公里'],
         ],
         surfaceMarks: [
-          { anchor: 'sky', label: '天王星', value: '视直径约 6.5°（示意放大）' },
-          { anchor: 'haze', label: '地平线', value: '冰岩断层崖延伸到天边' },
-          { anchor: 'ground', label: '断层崖', value: '绵延上千公里，高数公里' },
-          { anchor: 'far', label: '温度', value: '约 −203 °C' },
+          { anchor: 'sky', label: '天王星', value: '视直径约 6.5°（示意放大）', detail: ['天卫三离天王星约 43.6 万 km，母星在天空里只有巴掌大小。'] },
+          { anchor: 'ground', label: '梅萨峡谷', value: '长约 1,500 km、宽约 75 km', detail: ['Voyager 2 拍到的这条大裂谷几乎横贯整个天卫三，谷壁有数公里高；场景里那道斜着穿过去的深槽就是它（高度按可读尺度缩了）。'] },
+          { anchor: 'far', label: '温度', value: '约 −203 °C', detail: ['没有大气保温，向阳面和背阳面都在 −200 °C 上下。'] },
+          { anchor: 'haze', label: '地平线', value: '冰岩断层崖延伸到天边', detail: ['天卫三的冰壳被拉开过，沿断层翘起一排排平行的崖。'] },
         ],
       },
       {
@@ -693,12 +742,13 @@ export const PLANETS = {
           ['半径', '579 km'],
           ['轨道周期', '2.52 天'],
           ['表面', '最年轻、最亮，沟槽密布'],
+          ['标志', '断块台地 · 正断层切出的冰崖'],
         ],
         surfaceMarks: [
-          { anchor: 'sky', label: '天王星', value: '视直径约 15°（示意放大）' },
-          { anchor: 'haze', label: '地平线', value: '天王星卫星里最亮的冰面' },
-          { anchor: 'ground', label: '沟槽冰面', value: '流冰留下的沟槽密布' },
-          { anchor: 'far', label: '温度', value: '约 −213 °C' },
+          { anchor: 'sky', label: '天王星', value: '视直径约 15°（示意放大）', detail: ['天卫一离天王星约 19.1 万 km，母星在天空里看着有十几度宽。'] },
+          { anchor: 'ground', label: '断块台地', value: '正断层把冰壳切成一级一级', detail: ['天卫一是天王星卫星里最亮、最年轻的一颗：地表被拉张断层切成断块，一级一级往后退，场景里那排台阶就是这些断层的断层面（尺度按可读性放大了）。'] },
+          { anchor: 'far', label: '温度', value: '约 −213 °C', detail: ['反照率约 0.53，是天王星卫星里最亮的；表面新，坑少。'] },
+          { anchor: 'haze', label: '地平线', value: '天王星卫星里最亮的冰面', detail: ['亮冰把远处的断崖照得很清楚，地平线是一条干净的硬边。'] },
         ],
       },
       {
@@ -713,12 +763,38 @@ export const PLANETS = {
           ['半径', '761 km'],
           ['轨道周期', '13.5 天'],
           ['表面', '老坑地，坑底有暗色沉积'],
+          ['标志', '约 11 km 高的孤峰'],
         ],
         surfaceMarks: [
-          { anchor: 'sky', label: '天王星', value: '视直径约 5°（示意放大）' },
-          { anchor: 'haze', label: '地平线', value: '老坑地一直铺到天边' },
-          { anchor: 'ground', label: '坑底暗色沉积', value: '坑底有暗色物质' },
-          { anchor: 'far', label: '温度', value: '约 −203 °C' },
+          { anchor: 'sky', label: '天王星', value: '视直径约 5°（示意放大）', detail: ['天卫四是天王星五颗大卫星里最外侧的一颗，离母星约 58.4 万 km，所以母星在天空里最小。'] },
+          { anchor: 'ground', label: '孤峰', value: '高约 11 km，一座山孤零零立在坑原上', detail: ['Voyager 2 在天卫四上拍到一座约 11 km 高的山，比周围地面高出一个数量级；场景里那座尖峰就是它（高度按可读尺度缩了）。'] },
+          { anchor: 'far', label: '温度', value: '约 −203 °C', detail: ['坑底堆着暗色物质，可能是辐射把冰里的有机物烤黑了。'] },
+          { anchor: 'haze', label: '地平线', value: '老坑地一直铺到天边', detail: ['天卫四是最老的地壳之一，坑摞着坑，没有年轻平原。'] },
+        ],
+      },
+      {
+        /* 补的第五颗：天王星最暗的冰卫星。
+           数据：NASA NSSDCA / NASA Science（Umbriel） */
+        id: 'umbriel',
+        name: '天卫二',
+        en: 'UMBRIEL',
+        radius: '585 km',
+        period: '4.14 天',
+        one: '天王星卫星里最暗的一颗，暗得连 Voyager 都拍不出细节',
+        hasSurface: true,
+        facts: [
+          ['半径', '约 585 km'],
+          ['轨道周期', '4.14 天'],
+          ['距天王星', '26.6 万 km'],
+          ['反照率', '约 0.21（天王星卫星里最暗）'],
+          ['标志', 'Wunda 亮环 · 直径约 130 km'],
+          ['表面', '老坑地，坑底有暗色沉积'],
+        ],
+        surfaceMarks: [
+          { anchor: 'sky', label: '天王星', value: '视直径约 9°（示意放大）', detail: ['天卫二离天王星最近，站在地上看母星比在其他四颗上大得多。'] },
+          { anchor: 'ground', label: 'Wunda 亮环', value: '直径约 130 km', detail: ['Wunda 是一圈亮得突兀的环状地貌，可能是撞击后暴露出来的新鲜冰。'] },
+          { anchor: 'far', label: '坑底暗色沉积', value: '坑底比周围更黑', detail: ['暗色物质可能是辐射把冰里的有机物烤黑，堆在坑底出不来。'] },
+          { anchor: 'haze', label: '反照率', value: '约 0.21', detail: ['它反照率只有天卫一的一半左右，所以 1986 年 Voyager 2 只有它的低分辨率图像。'] },
         ],
       },
     ],
@@ -1199,6 +1275,76 @@ export const PLANETS = {
           { anchor: 'haze', label: '地平线', value: '一黑一白的分界就在远处' },
           { anchor: 'ground', label: '暗面', value: '有机尘埃覆盖，反照率只有 0.05' },
           { anchor: 'far', label: '赤道山脊', value: '高约 13 km，绕了半圈' },
+        ],
+      },
+      /* 下面三颗是补的：土星其余已经成像的圆形冰卫星。
+         数据：NASA NSSDCA 卫星事实表 / NASA Science 卫星页 */
+      {
+        id: 'tethys',
+        name: '土卫三',
+        en: 'TETHYS',
+        radius: '531 km',
+        period: '1.89 天',
+        one: '一条长逾 2,000 km 的峡谷（伊萨卡峡谷）绕了它四分之三圈',
+        hasSurface: true,
+        facts: [
+          ['半径', '约 531 km'],
+          ['轨道周期', '1.89 天'],
+          ['距土星', '29.5 万 km'],
+          ['反照率', '约 0.8（几乎全反射的冰）'],
+          ['标志', '伊萨卡峡谷 · 长逾 2,000 km'],
+          ['撞击坑', '奥德修斯坑，直径约 445 km'],
+        ],
+        surfaceMarks: [
+          { anchor: 'sky', label: '土星', value: '视直径约 21°（示意放大）', detail: ['土卫三在土星主环外侧，抬头就是被环切开的土星。'] },
+          { anchor: 'ground', label: '奥德修斯坑', value: '直径约 445 km', detail: ['奥德修斯坑几乎占了土卫三直径的一半，坑底已经平得只剩一圈浅边。'] },
+          { anchor: 'far', label: '伊萨卡峡谷', value: '宽约 100 km · 长逾 2,000 km', detail: ['伊萨卡峡谷是太阳系第二长的峡谷；它可能是奥德修斯坑那次撞击震出来的裂缝。'] },
+          { anchor: 'haze', label: '地表温度', value: '约 −187 °C', detail: ['水冰反照率约 0.8，晒到的部分仍然只有 −187 °C 左右。'] },
+        ],
+      },
+      {
+        id: 'dione',
+        name: '土卫四',
+        en: 'DIONE',
+        radius: '561 km',
+        period: '2.74 天',
+        one: '背后的"发丝"不是纹路，是裂开的冰崖',
+        hasSurface: true,
+        facts: [
+          ['半径', '约 561 km'],
+          ['轨道周期', '2.74 天'],
+          ['距土星', '37.7 万 km'],
+          ['标志', '"发丝地形" = 冰崖断壁'],
+          ['表面', '水冰，后随半球被亮纹切开'],
+        ],
+        surfaceMarks: [
+          { anchor: 'sky', label: '土星', value: '视直径约 17°（示意放大）', detail: ['土卫四与土卫三、土卫五同属中环外侧的冰卫星。'] },
+          { anchor: 'ground', label: '冰崖', value: '"发丝"其实是断崖', detail: ['Voyager 拍到的亮纹旧以为是被喷出的霜，Cassini 后来确认是数千米高的冰崖。'] },
+          { anchor: 'far', label: '坑原', value: '撞击坑密布，直径可达上百公里', detail: ['土卫四的坑比土卫三密，说明它的地表更老。'] },
+          { anchor: 'haze', label: '地表温度', value: '约 −186 °C', detail: ['和土卫三一样是水冰，昼面温度约 −186 °C。'] },
+        ],
+      },
+      {
+        id: 'rhea',
+        name: '土卫五',
+        en: 'RHEA',
+        radius: '764 km',
+        period: '4.52 天',
+        one: '土星第二大卫星，也是土星卫星里被撞得最密的一颗',
+        hasSurface: true,
+        facts: [
+          ['半径', '约 764 km'],
+          ['轨道周期', '4.52 天'],
+          ['距土星', '52.7 万 km'],
+          ['地位', '土星第二大卫星'],
+          ['表面', '撞击坑最密，几乎饱和'],
+          ['外逸层', '有极稀薄的氧和二氧化碳'],
+        ],
+        surfaceMarks: [
+          { anchor: 'sky', label: '土星', value: '视直径约 12°（示意放大）', detail: ['土卫五离土星更远，土星在它天空里比在土卫三小一半。'] },
+          { anchor: 'ground', label: '坑原', value: '土星卫星里撞击坑最密', detail: ['古老的冰壳从来没有被重新铺过，四十亿年的坑都留着。'] },
+          { anchor: 'far', label: '亮暗分界', value: '前后半球反照率不同', detail: ['Rhea 的亮半球在前导面，暗面在另一侧，可能是尘埃不均匀沉降。'] },
+          { anchor: 'haze', label: '外逸层', value: '极稀薄的 O₂ / CO₂', detail: ['2010 年 Cassini 在 Rhea 附近测到稀薄的氧和二氧化碳外逸层，密度低到几乎不算大气。'] },
         ],
       },
     ],

@@ -64,11 +64,13 @@ export const PLANET_SETUP = {
   uranus: {
     name: '天王星', rKm: 25559, polarKm: 24973, au: 19.19, tiltDeg: 97.8,
     camDistR: 3.6, camLat: 0.30, camAz: 0.42, phaseDeg: 58,
-    kind: 'clouds', map: 'uranus', gain: 1.02, bump: 0.4, spin: 0.02,
-    // 可见光下几乎无特征；按 NASA/旅行者 2 号对比度拉伸影像补极弱的纬向带纹
-    bandAmt: 0.28, spin0: 1.1,
-    terminator: 0.52, limb: 0.42, base: '#9cc9ce',
-    atmo: { color: '#a8e2e8', strength: 0.82, scale: 1.01 },
+    kind: 'clouds', map: 'uranus', gain: 0.95, bump: 0.4, spin: 0.02,
+    /* 可见光下几乎无特征；按 NASA/旅行者 2 号对比度拉伸影像补极弱的纬向带纹。
+       之前看着像塑料球，是因为大气壳太亮、边缘暗化太弱：
+       这里把 atmo 压到 0.45、limb 提到 0.6，再把 bandAmt 提一点做出纬向层次。 */
+    bandAmt: 0.45, spin0: 1.1,
+    terminator: 0.5, limb: 0.6, base: '#8fbfc6',
+    atmo: { color: '#a8e2e8', strength: 0.45, scale: 1.006 },
   },
   neptune: {
     name: '海王星', rKm: 24764, polarKm: 24341, au: 30.07, tiltDeg: 28.3,
@@ -1044,7 +1046,8 @@ export class PlanetCloseup {
 
   /**
    * 把卫星挂到近景的天空里（和土星近景那层一样：圆盘 + 可点细环）。
-   * 位置用 layers.js 的 MOON_SKY（lon/lat/size 都是示意，真实视直径太小点不中）。
+   * 位置不再靠 MOON_SKY 的 lon/lat 乱撒（真实视直径太小，点不中），
+   * 而是按"屏幕像素"排成一道从本体右侧斜着铺开的队列，见 _layoutMoons。
    */
   setMoons(moons) {
     for (const obj of [...this.moonGroup.children]) {
@@ -1052,30 +1055,13 @@ export class PlanetCloseup {
       obj.material?.dispose?.();
     }
     this.moonSprites = {};
+    this._skyMoons = [];
     if (!this.setup || !moons) return;
 
-    const rKm = this.setup.rKm;
-    const camDist = this.camDist ?? 3.9 * rKm;
-    moons.forEach((m, i) => {
+    for (const m of moons) {
       const sky = MOON_SKY[m.id];
-      if (!sky) return;
-      /* 摆位：以"镜头所在方位"为基准左右铺开（±1.3 rad），上下按序号错开。
-         以前只按 sky.lat 排，四颗卫星会挤在同一条水平线上，标签互相压住。
-         现在用 i/(n-1) 把竖直方向也铺开，再保留一点 lat 的个体差异。 */
-      const n = moons.length;
-      const spread = n > 1 ? 0.42 + (i / (n - 1)) * 1.75 : 0.5;
-      const az = (this.setup.camAz ?? 0.42) + spread;
-      const slot = n > 1 ? i / (n - 1) - 0.5 : 0;
-      const el = slot * 0.42 + (sky.lat - 0.3) * 0.30;
-      const rad = rKm * (2.0 + (i % 2) * 0.12);
-      const pos = new THREE.Vector3(
-        Math.sin(az) * Math.cos(el) * rad,
-        Math.sin(el) * rad,
-        Math.cos(az) * Math.cos(el) * rad
-      );
+      if (!sky) continue;
 
-      // 半径由"视直径"换算：size 是弧度
-      const moonR = Math.tan((sky.size ?? 0.03) * 0.5) * camDist;
       const ball = new THREE.Mesh(
         new THREE.SphereGeometry(1, 32, 24),
         new THREE.ShaderMaterial({
@@ -1084,15 +1070,13 @@ export class PlanetCloseup {
             uSunCol: this.uSunCol,
             uA: { value: new THREE.Color(sky.a ?? '#d8d4cc') },
             uB: { value: new THREE.Color(sky.b ?? '#6f6a62') },
-            uSeed: { value: 3.7 + i * 5.13 },
+            uSeed: { value: 3.7 + this._skyMoons.length * 5.13 },
             uGain: { value: 1.55 },
           },
           vertexShader: MOON_VERT,
           fragmentShader: MOON_FRAG,
         })
       );
-      ball.position.copy(pos);
-      ball.scale.setScalar(moonR);
       ball.renderOrder = 3;
       this.moonGroup.add(ball);
 
@@ -1109,12 +1093,94 @@ export class PlanetCloseup {
           fog: false,
         })
       );
-      marker.position.copy(pos);
-      marker.scale.setScalar(moonR * 1.45);
       marker.renderOrder = 4;
       this.moonGroup.add(marker);
 
+      // 真实半径（"1,822 km" → 1822），用来定盘子的相对大小；
+      // 取不到就按中等大小算，不让它挡路
+      const rKmMoon = parseFloat(String(m.radius ?? '').replace(/[^\d.]/g, '')) || 0;
+      this._skyMoons.push({ id: m.id, ball, marker, rKm: rKmMoon });
       this.moonSprites[m.id] = ball;
+    }
+
+    this._layoutMoons();
+  }
+
+  /**
+   * 卫星摆位：直接在屏幕像素上排，再用相机基向量反解成世界坐标。
+   *
+   * 以前是拿"方位角/仰角/距离"三个球面量去撒点，四颗卫星在屏幕上压成什么样
+   * 全看运气——木星那四颗就撞过：木卫四整颗落在木星圆面里，点名浮在行星上，
+   * 点它反而进的是木星。现在改成硬排：
+   *   1. 先算出本体在屏幕上的圆（半径 planetR，和 hitTest 用的是同一套投影）；
+   *   2. 卫星一律摆在圆右侧的安全带上，纵向等分、横向递增；
+   *   3. 盘子半径按真实半径的相对大小给，最大那颗封顶 baseR。
+   * 这样不管几颗、窗口多宽，盘子之间都不会叠，每颗都点得到。
+   * 窗口尺寸变了要重排，所以 resize() 里也会再调一次。
+   */
+  _layoutMoons() {
+    const list = this._skyMoons;
+    if (!this.setup || !list?.length) return;
+    const w = this.canvas.clientWidth || window.innerWidth || 1600;
+    const h = this.canvas.clientHeight || window.innerHeight || 900;
+    if (!w || !h) return;
+    const camDist = this.camDist ?? 3.9 * this.setup.rKm;
+
+    // 相机回到底层视角再取基向量，否则重排时会把当前的 yaw/pitch 算进去
+    this._placeCamera(0, 0);
+    this.camera.updateMatrixWorld(true);
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    const back = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 2);
+    const camPos = this.camera.position.clone();
+    const tanHalf = Math.tan((this.camera.fov * Math.PI) / 360);
+    const aspect = w / h;
+
+    // 本体的屏幕半径：和 projectPlanet() 同一个式子
+    const planetR = ((this.setup.rKm / (camDist * tanHalf)) * h) / 2;
+
+    const n = list.length;
+    const rMax = Math.max(...list.map((o) => o.rKm), 1);
+    // 盘子最大半径：颗数多了就收一点，免得整片天空都是卫星
+    const baseR = Math.max(24, Math.min(42, 42 - 3 * Math.max(0, n - 4)));
+
+    // 横向安全带：本体右缘 + 一点缝 → 右边留出名牌的宽度
+    // （名牌是 main.js 摆的，起点在盘子右缘外 12px，所以这里要把盘子半径也算进去）
+    const labelW = Math.min(158, Math.max(104, w * 0.085));
+    const x0 = w / 2 + planetR + baseR * 0.6 + 22;
+    const x1 = w - (labelW + baseR + 40);
+    const stepX = n > 1 ? Math.max(0, Math.min(84, (x1 - x0) / (n - 1))) : 0;
+
+    // 纵向：避开顶部标题带和底部提示条，等分
+    const y0 = h * 0.2;
+    const y1 = h * 0.82;
+    const stepY = n > 1 ? Math.min(184, (y1 - y0) / (n - 1)) : 0;
+    const yTop = (y0 + y1) / 2 - (stepY * (n - 1)) / 2;
+
+    list.forEach((o, i) => {
+      const sx = x0 + stepX * i;
+      const sy = yTop + stepY * i;
+      // 浮点相机空间：先把屏幕点变成 NDC，再乘回"深度平面"上的世界尺寸
+      const ndcX = (sx / w) * 2 - 1;
+      const ndcY = 1 - (sy / h) * 2;
+      const X = ndcX * camDist * tanHalf * aspect;
+      const Y = ndcY * camDist * tanHalf;
+      // 注意 back 是相机的 +Z（从目标指向镜头），要"往画面里"走得减
+      const pos = camPos
+        .clone()
+        .addScaledVector(right, X)
+        .addScaledVector(up, Y)
+        .addScaledVector(back, -camDist);
+
+      // 目标屏幕半径 → 世界半径（用真实距离换算，透视才对得上）
+      const rPx = Math.max(13, baseR * (o.rKm / rMax));
+      const dist = camPos.distanceTo(pos);
+      const moonR = (rPx * dist * tanHalf) / (h / 2);
+
+      o.ball.position.copy(pos);
+      o.ball.scale.setScalar(moonR);
+      o.marker.position.copy(pos);
+      o.marker.scale.setScalar(moonR * 1.45);
     });
   }
 
@@ -1193,28 +1259,16 @@ export class PlanetCloseup {
       再和 (r, r·uFlat, r) 椭球求交。环/卫星是别的 mesh，不会误判。 */
   hitTest(px, py) {
     if (!this.setup) return { hit: false, cx: 0, cy: 0, dist: Infinity, reach: 0 };
-    const ray = this._hitRay || (this._hitRay = new THREE.Ray());
-    screenRay(this.camera, this.canvas, px, py, ray);
-
-    this.holder.updateMatrixWorld();
-    const inv = this._hitInv || (this._hitInv = new THREE.Matrix4());
-    inv.copy(this.holder.matrixWorld).invert();
-    const o = (this._hitOrigin || (this._hitOrigin = new THREE.Vector3()))
-      .copy(ray.origin)
-      .applyMatrix4(inv);
-    const d = (this._hitDir || (this._hitDir = new THREE.Vector3()))
-      .copy(ray.direction)
-      .transformDirection(inv);
-    const flat = this._mat.uniforms.uFlat.value;
-    const r = this.setup.rKm;
-    const { hit } = rayEllipsoidAt(o, d, r, r * flat, r);
-
+    /* 用"投影圆"判定：星球在屏幕上就是一个半径 radiusPx 的圆，
+       光标落在圆内才算选中。以前这里是射线-椭球求交，本地坐标缩放一变就
+       处处返回 true——表现就是"点哪儿都算点到行星"。 */
     const p = this.projectPlanet();
+    const dist = Math.hypot(px - p.x, py - p.y);
     return {
-      hit: p.visible && hit,
+      hit: p.visible && dist <= p.radiusPx,
       cx: p.x,
       cy: p.y,
-      dist: Math.hypot(px - p.x, py - p.y),
+      dist,
       reach: p.radiusPx,
     };
   }
@@ -1235,10 +1289,14 @@ export class PlanetCloseup {
     const p = sprite.position.clone().project(this.camera);
     const x = (p.x * 0.5 + 0.5) * w;
     const y = (-p.y * 0.5 + 0.5) * h;
+    // 屏幕半径：命中判定按它来，不再用一个拍脑袋的固定像素数
+    const dist = this.camera.position.distanceTo(sprite.position);
+    const radiusPx = ((sprite.scale.x / (dist * Math.tan((this.camera.fov * Math.PI) / 360))) * h) / 2;
     return {
-      visible: p.z < 1 && x > -40 && x < w + 40 && y > -40 && y < h + 40,
+      visible: p.z < 1 && x > -60 && x < w + 60 && y > -60 && y < h + 60,
       x,
       y,
+      radiusPx,
     };
   }
 
@@ -1248,6 +1306,7 @@ export class PlanetCloseup {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-
+    // 卫星是按屏幕像素排的，窗口一变就得重排，否则会挤到行星上
+    this._layoutMoons();
   }
 }

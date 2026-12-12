@@ -34,13 +34,13 @@ const SATURN_RADIUS_KM = 58232;
 const TRUE_SIZE_FLOOR = 0.036;
 
 const PLANETS = [
-  { key: 'mercury', r: 2.2, size: 0.26, radiusKm: 2439.7, color: '#8f877d', kind: 'rock', angle: 0.5, spin: 0.05, tilt: 0.001 },
-  { key: 'venus', r: 3.1, size: 0.40, radiusKm: 6051.8, color: '#d7b98a', kind: 'venus', angle: 2.1, spin: 0.02, tilt: 3.09 },
-  { key: 'earth', r: 4.1, size: 0.42, radiusKm: 6371, color: '#1e4f8f', kind: 'earth', angle: 3.6, spin: 0.12, tilt: 0.41 },
-  { key: 'mars', r: 5.2, size: 0.32, radiusKm: 3389.5, color: '#a9502f', kind: 'mars', angle: 5.1, spin: 0.11, tilt: 0.44 },
-  { key: 'jupiter', r: 6.5, size: 0.92, radiusKm: 69911, color: '#c9a06a', kind: 'bands', angle: 1.0, spin: 0.10, tilt: 0.05 },
-  { key: 'uranus', r: 10.8, size: 0.58, radiusKm: 25362, color: '#9fd6d6', kind: 'ice', angle: 4.2, spin: 0.06, tilt: 1.71 },
-  { key: 'neptune', r: 12.6, size: 0.56, radiusKm: 24622, color: '#3f63c4', kind: 'ice', angle: 0.9, spin: 0.06, tilt: 0.49 },
+  { key: 'mercury', r: 2.2, size: 0.26, radiusKm: 2439.7, color: '#8f877d', kind: 'rock', angle: 0.5, spin: 0.05, tilt: 0.001 , periodDays: 88.0 },
+  { key: 'venus', r: 3.1, size: 0.40, radiusKm: 6051.8, color: '#d7b98a', kind: 'venus', angle: 2.1, spin: 0.02, tilt: 3.09 , periodDays: 224.7 },
+  { key: 'earth', r: 4.1, size: 0.42, radiusKm: 6371, color: '#1e4f8f', kind: 'earth', angle: 3.6, spin: 0.12, tilt: 0.41 , periodDays: 365.25 },
+  { key: 'mars', r: 5.2, size: 0.32, radiusKm: 3389.5, color: '#a9502f', kind: 'mars', angle: 5.1, spin: 0.11, tilt: 0.44 , periodDays: 687.0 },
+  { key: 'jupiter', r: 6.5, size: 0.92, radiusKm: 69911, color: '#c9a06a', kind: 'bands', angle: 1.0, spin: 0.10, tilt: 0.05 , periodDays: 4332.6 },
+  { key: 'uranus', r: 10.8, size: 0.58, radiusKm: 25362, color: '#9fd6d6', kind: 'ice', angle: 4.2, spin: 0.06, tilt: 1.71 , periodDays: 30687 },
+  { key: 'neptune', r: 12.6, size: 0.56, radiusKm: 24622, color: '#3f63c4', kind: 'ice', angle: 0.9, spin: 0.06, tilt: 0.49 , periodDays: 60190 },
 ];
 
 const DEG = Math.PI / 180;
@@ -270,6 +270,11 @@ export class SpaceScene {
     );
     // 7 分钟一圈：慢到能瞄准，又不至于看不出在动
     this.planetOrbitSpeed = 0.015;
+    /* 时间轴：timeScale = 每秒推进多少"年"。0.05 ≈ 1 秒 18 天，
+       和原来的观感接近；三档对应 18 天 / 半年 / 2 年。 */
+    this.timeScale = 0.05;
+    this.paused = false;
+    this.simDays = 0;
     // 自转：约 40 秒一圈，近景时云带明显在流
     this.spinSpeed = 0.24;
     this.starMats = [];
@@ -760,6 +765,8 @@ export class SpaceScene {
         trueSize: Math.max(TRUE_SIZE_FLOOR, (CONFIG.saturnRadius * def.radiusKm) / SATURN_RADIUS_KM),
         // 内圈快、外圈慢（开普勒的近似），整体放慢
         speed: 0.006 * Math.pow(9.0 / def.r, 1.5),
+        // 真实角速度（弧度/天），时间轴按这个推进
+        angPerDay: (Math.PI * 2) / def.periodDays,
         spin: def.spin,
       });
     });
@@ -819,6 +826,26 @@ export class SpaceScene {
   setTrueScale(on) {
     this.trueScale = !!on;
     return this.trueScale;
+  }
+
+  /* ---------------- 时间轴 ----------------
+     按真实公转周期推进：地球 365.25 天一圈，土星 29.46 年才一圈。
+     这也是"尺度感"的一部分——外行星不是不动，是慢。 */
+  setTimeScale(yearsPerSecond) {
+    const v = Number(yearsPerSecond);
+    if (!Number.isFinite(v) || v <= 0) return this.timeScale;
+    this.timeScale = v;
+    return this.timeScale;
+  }
+
+  setTimePaused(on) {
+    this.paused = !!on;
+    return this.paused;
+  }
+
+  /** 从现在起经过 synodicDays 天后，地球转了几圈（用于文案） */
+  earthOrbits() {
+    return this.simDays / 365.25;
   }
 
   /** 画质档位（由 js/quality.js 分发）：太阳系这一层没有后期，只调像素比 */
@@ -916,7 +943,10 @@ export class SpaceScene {
       // 太阳系视角：土星沿示意轨道慢慢绕。准星靠近时自动减速，
       // 既看得出在动，又不至于用手去追一个跑掉的目标
       const slow = this.hover ? 0.08 : 1;
-      this.planetTheta += this.planetOrbitSpeed * slow * dt;
+      // 时间轴：按真实周期推进（地球 365.25 天、土星 29.46 年）
+      const simDays = this.paused ? 0 : dt * this.timeScale * 365.25;
+      this.simDays += simDays;
+      this.planetTheta += ((Math.PI * 2) / 10759) * simDays * slow;
       this.homePos.set(
         Math.sin(this.planetTheta) * 9.0,
         0.35,
@@ -925,10 +955,12 @@ export class SpaceScene {
       this._applyOrbitCamera();
       this.saturnGroup.position.copy(this.homePos);
 
+      // 自转跟着时间轴一起加快，但限幅：再快就成频闪了
+      const spinK = Math.min(6, 1 + this.timeScale * 20);
       for (const pl of this.planets) {
-        pl.angle += pl.speed * dt;
+        pl.angle += pl.angPerDay * simDays;
         pl.holder.position.set(Math.sin(pl.angle) * pl.r, 0.35, Math.cos(pl.angle) * pl.r);
-        pl.mesh.rotation.y += dt * pl.spin;
+        pl.mesh.rotation.y += dt * pl.spin * spinK;
       }
     } else {
       /* 推进 / 退回时，相机在"冻结姿态"和"轨道姿态"之间按 p 混合。

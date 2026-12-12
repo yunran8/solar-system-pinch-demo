@@ -46,7 +46,124 @@ const NOISE_GLSL = /* glsl */ `
   }
 `;
 
+/* ---------------- 地貌特征的 JS 版 ----------------
+   GLSL 里那段 craterHeight / grooveHeight 负责画；这里按同样的公式算一遍，
+   因为碎石和接触阴影必须贴着"位移后的地面"，否则坑边上的石头会浮在半空。
+   两边公式要同步改，改一处必须改另一处。 */
+const frac = (v) => v - Math.floor(v);
+const smoothstepJS = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+function hash21JS(x, y) {
+  let px = frac(x * 123.34);
+  let py = frac(y * 456.21);
+  const d = px * (px + 45.32) + py * (py + 45.32);
+  px += d;
+  py += d;
+  return frac(px * py);
+}
+function vnoise2JS(x, y) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const a = hash21JS(ix, iy);
+  const b = hash21JS(ix + 1, iy);
+  const c = hash21JS(ix, iy + 1);
+  const d = hash21JS(ix + 1, iy + 1);
+  const top = a + (b - a) * ux;
+  const bot = c + (d - c) * ux;
+  return top + (bot - top) * uy;
+}
+function fbm2JS(x, y) {
+  let sx = 0;
+  let a = 0.5;
+  let px = x;
+  let py = y;
+  for (let i = 0; i < 5; i++) {
+    sx += a * vnoise2JS(px, py);
+    const nx = 0.8 * px - 0.6 * py;
+    const ny = 0.6 * px + 0.8 * py;
+    px = nx * 2.03;
+    py = ny * 2.03;
+    a *= 0.5;
+  }
+  return sx;
+}
+
 /* ---------------- 天空 ---------------- */
+
+
+/* ---------------- 地貌特征：撞击坑 / 构造沟脊 ----------------
+   各个天体的地表差别，最直观的就是"有没有坑、坑有多密、有没有平行沟脊"。
+   同一段代码既给顶点做位移、也给法线用，所以几何起伏和光照不会对不上。
+   参数逐天体写在 js/layers.js 的 crater* / groove* 里，取值依据见那边的注释。 */
+const TERRAIN_GLSL = /* glsl */ `
+  uniform float uCraterAmp;      // 坑深幅度（米）
+  uniform float uCraterScale;    // 1 / 坑间距（米）
+  uniform float uCraterDensity;  // 0~1：多大比例的格子里有坑
+  uniform float uGrooveAmp;      // 沟脊起伏（米）
+  uniform float uGrooveFreq;     // 1 / 沟脊波长（米）
+  uniform float uGrooveAngle;    // 沟脊方向
+
+  /* 陨石坑：按格子随机撒坑，坑 = 碗 + 坑缘。
+     用两层不同尺度叠：大坑稀、小坑密，才像真实的"幂律分布"坑场；
+     只做一层的话整个地面会变成均匀的方块阵。 */
+  float craterLayer(vec2 p, float scale, float density) {
+    vec2 g = p * scale;
+    vec2 cell = floor(g);
+    vec2 f = fract(g);
+    float h = 0.0;
+    for (int y = -1; y <= 1; y++) {
+      for (int x = -1; x <= 1; x++) {
+        vec2 o = vec2(float(x), float(y));
+        vec2 id = cell + o;
+        float pick = h21(id * 1.37 + 11.0);
+        if (pick > density) continue;
+        float rad = mix(0.14, 0.55, h21(id + 13.3));
+        vec2 c = o + vec2(0.16, 0.16) + vec2(h21(id + 3.1), h21(id + 7.7)) * 0.68;
+        float d = length(f - c) / rad;
+        if (d > 1.45) continue;
+        float bowl = smoothstep(1.0, 0.0, min(d, 1.0));
+        float rim = exp(-pow((d - 1.0) * 2.6, 2.0));
+        h += -0.95 * bowl * bowl + 0.45 * rim;
+      }
+    }
+    return h;
+  }
+
+  float craterHeight(vec2 p) {
+    if (uCraterDensity <= 0.001 || uCraterAmp <= 0.001) return 0.0;
+    float near = smoothstep(5.0, 30.0, length(p));
+    float h = craterLayer(p, uCraterScale, uCraterDensity) * 0.75;
+    // 大坑：稀但深，负责远景的"坑坑洼洼"
+    h += craterLayer(p + 31.7, uCraterScale * 0.38, uCraterDensity * 0.35) * 1.35;
+    return h * uCraterAmp * near;
+  }
+
+  /* 法线用的简化版：只算小坑那一层，省一半采样 */
+  float craterHeightFast(vec2 p) {
+    if (uCraterDensity <= 0.001 || uCraterAmp <= 0.001) return 0.0;
+    return craterLayer(p, uCraterScale, uCraterDensity) * 0.75 * uCraterAmp * smoothstep(5.0, 30.0, length(p));
+  }
+
+  /* 构造沟脊：一个方向的平行脊，用低频噪声打散成"分块的沟区" */
+  float grooveHeight(vec2 p) {
+    if (uGrooveAmp <= 0.001) return 0.0;
+    vec2 dir = vec2(cos(uGrooveAngle), sin(uGrooveAngle));
+    float warp = (fbm2(p * 0.0016) - 0.5) * 7.0;
+    float band = sin((dot(p, dir) * uGrooveFreq + warp) * 6.2831);
+    float mask = mix(0.3, 1.0, smoothstep(0.36, 0.74, fbm2(p * 0.0008 + 5.0)));
+    return band * uGrooveAmp * mask * smoothstep(4.0, 26.0, length(p));
+  }
+
+  float terrainFeature(vec2 p) {
+    return craterHeight(p) + grooveHeight(p);
+  }
+`;
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
@@ -122,9 +239,17 @@ const SKY_FRAG = /* glsl */ `
 
 const GROUND_VERT = /* glsl */ `
   varying vec3 vWorld;
+  varying vec3 vNormalW;
+
+  ${NOISE_GLSL}
+  ${TERRAIN_GLSL}
+
   void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorld = wp.xyz;
+    // 顶点已经把坑/沟脊烘进几何（见 _makeTerrainGeometry），这里把几何法线传下去，
+    // 片元才能"看到"真实的坑壁明暗；细节贴图只负责厘米级颗粒。
+    vNormalW = normalize(mat3(modelMatrix) * normal);
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -132,6 +257,7 @@ const GROUND_VERT = /* glsl */ `
 const GROUND_FRAG = /* glsl */ `
   precision highp float;
   varying vec3 vWorld;
+  varying vec3 vNormalW;
 
   uniform vec3 uSunDir, uSunCol, uFogCol;
   uniform vec3 uCa, uCb, uCc, uCd;
@@ -148,6 +274,7 @@ const GROUND_FRAG = /* glsl */ `
   uniform float uSunPow;      // 直射强度
 
   ${NOISE_GLSL}
+  ${TERRAIN_GLSL}
 
   /* 近处的缓坡（米级到十米级）：只负责让地面不是一块玻璃板，
      几十米以上的山丘交给真实网格（见 _buildGround），这里不再算。 */
@@ -188,13 +315,18 @@ const GROUND_FRAG = /* glsl */ `
 
     /* 法线分三层：
        1) 几何法线（远处已由网格顶点给出，近处是平的）
-       2) 近处缓坡（米级）
-       3) 细节贴图（厘米级，近处最强） */
-    float h0 = undulation(p);
+       2) 近处地形（缓坡 + 坑 + 沟脊）
+       3) 细节贴图（厘米级，近处最强）
+       坑和沟脊的坡度要单独限幅：它们比缓坡陡得多，直接按米数算会把法线压到水平，
+       整块地面立刻变成黑的。 */
+    /* 法线：几何法线（坑/沟脊已经烘进网格）+ 厘米级细节贴图。
+       以前这里是纯解析法线，坑只能"画"出明暗、没有视差；现在网格真的凹下去，
+       走到坑边能看到坑壁挡住背后的地面。 */
+    float und0 = undulation(p);
     float e = 3.0;
-    float hx = undulation(p + vec2(e, 0.0)) - h0;
-    float hz = undulation(p + vec2(0.0, e)) - h0;
-    vec3 nBase = normalize(vec3(-hx * 1.6, 1.0, -hz * 1.6));
+    float hx = undulation(p + vec2(e, 0.0)) - und0;
+    float hz = undulation(p + vec2(0.0, e)) - und0;
+    vec3 nBase = normalize(vNormalW + vec3(-hx * 0.6, 0.0, -hz * 0.6));
 
     float detailFade = 1.0 / (1.0 + dist * 0.055);
     vec3 dN = detailNormal(p) * uDetailBump * detailFade;
@@ -225,6 +357,15 @@ const GROUND_FRAG = /* glsl */ `
     base = mix(base, uCc, smoothstep(0.45, 0.78, band) * 0.72);
     base = mix(base, uCd, smoothstep(0.55, 0.90, fine) * 0.45);
     base = mix(base, uCd, smoothstep(0.70, 0.95, blotch) * 0.35);
+
+    /* 坑底的尘土比坑缘暗一点：纯靠法线的话，正对光的坑会看起来是鼓包 */
+    if (uCraterAmp > 0.001) {
+      float cave = clamp(-craterHeight(p) / max(uCraterAmp, 0.001), 0.0, 1.0);
+      base *= 1.0 - cave * 0.22;
+      // 坑缘的亮环：新鲜撞击抛出的物质
+      float rimGlow = clamp(craterHeight(p) / max(uCraterAmp, 0.001), 0.0, 1.0);
+      base += uCd * rimGlow * 0.16;
+    }
 
     /* 颗粒明暗：两层贴图叠加（近处砾石 + 中距离碎石斑），
        只乘一层的话近处像砂纸、远处一片死板。 */
@@ -739,8 +880,9 @@ export class GroundScene {
       for (const b of cfg.skyBodies ?? []) this._buildSkyBody(b);
     }
 
-    this.cameraBaseHeight = 0;
-    this.camera.position.set(0, cfg.eye ?? 1.7, 0);
+    // 站到"真正的地面"上：坑和沟脊现在是几何，不是贴图
+    this.cameraBaseHeight = this._terrainHeight(0, 0);
+    this.camera.position.set(0, this.cameraBaseHeight + (cfg.eye ?? 1.7), 0);
     this._updateCamera();
 
     /* 知识标注的锚点：相机朝 +Z，所以往 +Z 前方摆。
@@ -882,20 +1024,20 @@ export class GroundScene {
 
   /** 放射状网格：近处密（石头贴地要准）、远处疏（有雾看不出） */
   _makeTerrainGeometry() {
-    const RINGS = 150;
-    const SEG = 220;
-    const R_MAX = 9000;
+    const RINGS = 300;
+    const SEG = 240;
+    const R_MAX = 7000;
 
     const positions = [0, 0, 0];
     const uvs = [0.5, 0.5];
     for (let i = 1; i <= RINGS; i++) {
       const t = i / RINGS;
-      const r = R_MAX * Math.pow(t, 2.9);
+      const r = R_MAX * Math.pow(t, 2.2);
       for (let s = 0; s < SEG; s++) {
         const a = (s / SEG) * Math.PI * 2;
         const x = Math.cos(a) * r;
         const z = Math.sin(a) * r;
-        positions.push(x, this._hillHeight(x, z), z);
+        positions.push(x, this._terrainHeight(x, z), z);
         uvs.push(x * 0.002, z * 0.002);
       }
     }
@@ -953,11 +1095,21 @@ export class GroundScene {
         uMacroAmp: { value: cfg.macroAmp ?? 9.0 },
         uAmbient: { value: cfg.ambient ?? 0.55 },
         uSunPow: { value: cfg.sunPow ?? 1.9 },
+        // 地貌特征：撞击坑 / 构造沟脊（数值逐天体写在 layers.js）
+        uCraterAmp: { value: cfg.craterAmp ?? 0 },
+        uCraterScale: { value: cfg.craterScale ?? 1 / 60 },
+        uCraterDensity: { value: cfg.craterDensity ?? 0 },
+        uGrooveAmp: { value: cfg.grooveAmp ?? 0 },
+        uGrooveFreq: { value: cfg.grooveFreq ?? 1 / 140 },
+        uGrooveAngle: { value: cfg.grooveAngle ?? 0 },
       },
       vertexShader: GROUND_VERT,
       fragmentShader: GROUND_FRAG,
     });
     this.ground = new THREE.Mesh(this._makeTerrainGeometry(), mat);
+    // 顶点高低起伏后，坑壁内侧的三角形绕序会反过来；单面渲染会整片"消失"，
+    // 看起来就是地面上一道道条纹（这就是上一版"梯田"的真正原因）
+    mat.side = THREE.DoubleSide;
     this.ground.frustumCulled = false;
     this.scene.add(this.ground);
   }
@@ -1323,6 +1475,184 @@ export class GroundScene {
 
   /* ---------- 石头 ---------- */
 
+  /** 地表特征高度（米）：GLSL 的 craterHeight + grooveHeight 的 JS 镜像。
+      碎石和接触阴影要贴着"位移后的地面"，否则坑边的石头会浮在半空。 */
+  _featureAt(x, z) {
+    const cfg = this.cfg;
+    const r = Math.hypot(x, z);
+    let h = 0;
+    const amp = cfg.craterAmp ?? 0;
+    const dens = cfg.craterDensity ?? 0;
+    if (amp > 0.001 && dens > 0.001) {
+      const scale = cfg.craterScale ?? 1 / 60;
+      const gx = x * scale;
+      const gz = z * scale;
+      const bx = Math.floor(gx);
+      const bz = Math.floor(gz);
+      const fx = gx - bx;
+      const fz = gz - bz;
+      let sum = 0;
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const id0 = bx + ox;
+          const id1 = bz + oy;
+          if (hash21JS(id0 * 1.37 + 11, id1 * 1.37 + 11) > dens) continue;
+          const rad = 0.2 + 0.32 * hash21JS(id0 + 13.3, id1 + 13.3);
+          const cx = ox + 0.16 + hash21JS(id0 + 3.1, id1 + 3.1) * 0.68;
+          const cz = oy + 0.16 + hash21JS(id0 + 7.7, id1 + 7.7) * 0.68;
+          const d = Math.hypot(fx - cx, fz - cz) / rad;
+          if (d > 1.4) continue;
+          const bowl = smoothstepJS(1, 0, Math.min(d, 1));
+          const rim = Math.exp(-Math.pow((d - 1) * 2.6, 2));
+          sum += -0.9 * bowl * bowl + 0.42 * rim;
+        }
+      }
+      h += sum * amp * smoothstepJS(5, 30, r);
+    }
+    const gAmp = cfg.grooveAmp ?? 0;
+    if (gAmp > 0.001) {
+      const ang = cfg.grooveAngle ?? 0;
+      const freq = cfg.grooveFreq ?? 1 / 140;
+      const warp = (fbm2JS(x * 0.0016, z * 0.0016) - 0.5) * 7;
+      const t = (x * Math.cos(ang) + z * Math.sin(ang)) * freq + warp;
+      const band = Math.sin(t * 6.2831);
+      const mask = 0.3 + 0.7 * smoothstepJS(0.36, 0.74, fbm2JS(x * 0.0008 + 5, z * 0.0008 + 5));
+      h += band * gAmp * mask * smoothstepJS(4, 26, r);
+    }
+    return h;
+  }
+
+  /** 真实地面高度（米）：地形缓坡 + 撞击坑 + 构造沟脊 + 该天体的"招牌地标"。
+      几何、法线、碎石、机位全用这一个函数，保证"看到的就是踩到的"。 */
+  _terrainHeight(x, z) {
+    return this._hillHeight(x, z) + this._featureAt(x, z) + this._landmarkHeight(x, z);
+  }
+
+  /* ---------------- 招牌地标 ----------------
+     每颗天体挑一个"一看就知道是哪颗星"的地貌，做成真的几何：
+       canyon  长峡谷（土卫三 · 伊萨卡峡谷 / 天卫三 · 梅萨峡谷）
+       ridge   长条山脊（土卫八 · 赤道脊）
+       scarp   单侧断崖（天卫五 · Verona Rupes / 水星 · Discovery Rupes）
+       shield  盾状火山（火星 · 奥林帕斯山）
+       bowl    巨型坑缘（土卫一 · 赫歇尔坑）
+       rings   同心环脊（木卫四 · Valhalla 多环盆地）
+       steps   正断层台阶（天卫一 · 断块台地）
+       peak    孤峰（天卫四 · 约 11 km 高的那座孤峰）
+       massif  挤压高地（金星 · 马克斯韦尔山：主峰 + 沿走向的脊）
+     数值是"近景可读"的缩放版：真实尺度（几十到几千公里）在一台 1.7 m 眼高的相机里
+     只会变成一面墙或一片平地，所以高度/距离按天体本地地形尺度重写，方向与成因不变。
+     长条类地标可以给 angle，整条按方位转，不用处处正对镜头。 */
+  _landmarkHeight(x, z) {
+    const lm = this.cfg.landmark;
+    if (!lm) return 0;
+    const r = Math.hypot(x, z);
+    // 长条地标都要先转到自己的方位上再算
+    const ang = lm.angle ?? 0;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const lx = x * ca - z * sa;
+    const lz = x * sa + z * ca;
+    switch (lm.type) {
+      case 'canyon': {
+        // 沿 z 轴延伸的深槽，两侧有抬起的谷肩
+        const half = lm.half ?? 90;
+        const depth = lm.depth ?? 40;
+        const dx = Math.abs(lx - (lm.x ?? 0));
+        const along = Math.min(1, Math.abs(lz) / (lm.fade ?? 2600));
+        const f = 1 - along * along;
+        const wall = Math.max(0, 1 - dx / half);
+        const shoulder = Math.exp(-Math.pow((dx - half * 1.25) / (half * 0.45), 2)) * 0.35;
+        return (shoulder - Math.pow(wall, 0.75)) * depth * f;
+      }
+      case 'ridge': {
+        // 沿 z 轴的一条长脊
+        const half = lm.half ?? 110;
+        const height = lm.height ?? 70;
+        const dx = Math.abs(lx - (lm.x ?? 0));
+        const along = Math.min(1, Math.abs(lz) / (lm.fade ?? 3000));
+        return height * Math.max(0, 1 - dx / half) * (1 - along * along);
+      }
+      case 'scarp': {
+        // 单侧断崖：一边高、一边低，x 处是崖面
+        const w = lm.width ?? 60;
+        const height = lm.height ?? 120;
+        const along = Math.min(1, Math.abs(z) / (lm.fade ?? 2600));
+        return height * smoothstepJS(lm.x - w, lm.x + w, -x) * (1 - along * along);
+      }
+      case 'shield': {
+        // 远处一座盾状火山：锥面 + 很缓的坡度
+        const d = Math.hypot(x - (lm.x ?? 0), z - (lm.z ?? 2600));
+        const R = lm.radius ?? 2200;
+        const H = lm.height ?? 900;
+        if (d > R) return 0;
+        return H * Math.pow(1 - d / R, 1.6);
+      }
+      case 'bowl': {
+        // 巨型坑：只看得见远处那一圈坑缘
+        const d = Math.hypot(x - (lm.x ?? 0), z - (lm.z ?? 0));
+        const R = lm.radius ?? 1500;
+        const w = lm.width ?? 420;
+        const H = lm.height ?? 220;
+        return H * Math.exp(-Math.pow((d - R) / w, 2));
+      }
+      case 'rings': {
+        // 同心环脊：向外衰减
+        const d = Math.hypot(x - (lm.x ?? -600), z - (lm.z ?? 2800));
+        const k = lm.freq ?? 1 / 900;
+        const A = lm.amp ?? 110;
+        const decay = Math.exp(-Math.max(0, d - (lm.inner ?? 900)) / (lm.falloff ?? 2200));
+        return Math.sin(d * k) * A * decay;
+      }
+      case 'steps': {
+        // 一组平行的正断层把地表切成一级一级的台地（天卫一 · 断块台地）：
+        // 每一级之间是一面直立的断层面，远看就是一排退到天边的台阶。
+        // stepLen/rise 要给得大——1.7 m 眼高下，几十米高的台阶在几百米外
+        // 只有一两度，参数小了整片会缩成一条缓坡，等于没有。
+        const stepLen = lm.step ?? 210;
+        const rise = lm.rise ?? 78;
+        const levels = lm.levels ?? 4;
+        // 断层面不是尺子画出来的：给断层线加一点低频弯曲
+        const wob = lm.wobble ?? 0.5;
+        const g =
+          (lx - (lm.x ?? 0)) / stepLen +
+          (vnoise2JS(lx * 0.0016 - 7.3, lz * 0.0009 + 2.1) - 0.5) * wob;
+        const n = Math.floor(g);
+        if (n < 0 || n >= levels) return 0;
+        const along = Math.min(1, Math.abs(lz) / (lm.fade ?? 3200));
+        const up = rise * (n + smoothstepJS(0.8, 1.0, g - n));
+        return up * (1 - along * along);
+      }
+      case 'peak': {
+        // 一座孤峰：锥面收得比盾状火山快，剪影是个尖角（天卫四 · 约 11 km 高的孤峰）。
+        // 乘一点低频噪声，免得出来是个正圆锥——真实的孤峰侧面是碎的。
+        const d = Math.hypot(x - (lm.x ?? 0), z - (lm.z ?? 2600));
+        const R = lm.radius ?? 900;
+        const H = lm.height ?? 480;
+        if (d > R) return 0;
+        const rough = 0.86 + 0.28 * vnoise2JS(x * 0.0042 + 3.1, z * 0.0042 - 1.7);
+        return H * Math.pow(1 - d / R, 1.55) * rough;
+      }
+      case 'massif': {
+        // 挤压高地（金星 · 马克斯韦尔山）：金星没有板块运动，高地是被推覆堆起来的，
+        // 所以不是盾状火山那种圆包，而是"一个尖主峰 + 沿走向的锯齿状山脊"。
+        // 幂次给到 2.4（盾状火山是 1.6）：峰顶收得快，远处看是一道山墙而不是土包。
+        const dx = lx - (lm.x ?? 0);
+        const dz = lz - (lm.z ?? 0);
+        const R = lm.radius ?? 1500;
+        const H = lm.height ?? 560;
+        const d = Math.hypot(dx, dz);
+        if (d > R) return 0;
+        const t = 1 - d / R; // 0 边缘 → 1 峰顶
+        const crest = 1 + (lm.crest ?? 0.42) * Math.sin(dx * (lm.freq ?? 1 / 210)) * t * t;
+        // 山体侧面是碎的：乘一点低频噪声，别出来是个光滑圆锥
+        const rough = 0.9 + 0.2 * vnoise2JS(dx * 0.0035 + 8.4, dz * 0.0035 - 2.6);
+        return H * Math.pow(t, lm.pow ?? 2.4) * crest * rough;
+      }
+      default:
+        return 0;
+    }
+  }
+
   _buildRocks() {
     const cfg = this.cfg;
     const rockCfg = cfg.rocks;
@@ -1351,6 +1681,14 @@ export class GroundScene {
       { n: rockCfg.medium ?? 900, rMin: 0.13, rMax: 0.4, seed: 4.7, radius: rockCfg.radius ?? 90 },
       { n: rockCfg.large ?? 170, rMin: 0.5, rMax: 1.5, seed: 9.2, radius: rockCfg.radiusLarge ?? 150 },
     ];
+    // 配了 rocks.count 就按它当总数（68% / 26% / 6%）：
+    // 以前只写 count 会被忽略，月球照样撒几千颗石头，把坑全盖住了
+    if (Number.isFinite(rockCfg.count)) {
+      const total = rockCfg.count;
+      classes[0].n = Math.round(total * 0.68);
+      classes[1].n = Math.round(total * 0.26);
+      classes[2].n = Math.max(0, Math.round(total * 0.06));
+    }
     const dummy = new THREE.Object3D();
     this.rocks = new THREE.Group();
 
@@ -1380,7 +1718,9 @@ export class GroundScene {
         const s = cls.rMin + Math.random() * (cls.rMax - cls.rMin);
         // 埋掉下半截，看起来是从土里长出来的（不是浮在地上）
         const sink = -s * (0.18 + Math.random() * 0.30);
-        dummy.position.set(Math.cos(a) * rr, sink, Math.sin(a) * rr);
+        const rx = Math.cos(a) * rr;
+        const rz = Math.sin(a) * rr;
+        dummy.position.set(rx, this._terrainHeight(rx, rz) + sink, rz);
         dummy.rotation.set(Math.random() * 0.6, Math.random() * Math.PI * 2, Math.random() * 0.6);
         // 竖直方向别再压扁：压太狠石头会变成"薯片"，近看立刻穿帮
         dummy.scale.set(s * (0.8 + Math.random() * 0.5), s * (0.78 + Math.random() * 0.5), s);
@@ -1409,7 +1749,7 @@ export class GroundScene {
         const sx = Math.hypot(dm.elements[0], dm.elements[1], dm.elements[2]);
         const sz = Math.hypot(dm.elements[8], dm.elements[9], dm.elements[10]);
         sc.set(sx * 3.1, 1, sz * 3.1);
-        pos.y = 0.012;
+        pos.y = this._terrainHeight(pos.x, pos.z) + 0.012;
         q.identity();
         dm.compose(pos, q, sc);
         shadows.setMatrixAt(i, dm);

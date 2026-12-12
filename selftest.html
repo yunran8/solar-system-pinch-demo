@@ -477,7 +477,69 @@ try {
       `没详情：${bareMarks.slice(0, 6).join(', ') || '无'}（共 ${bareMarks.length} 条）`
     );
 
-    /* 火卫一是唯一用真实 USGS/ESA DEM 的地表：配置和来源必须对得上 */
+    /* 金星有地表：它是岩石行星，云下再往下应该能走到地面；
+       气态巨行星（木星/土星/天王星/海王星）则不该有 ground 层。 */
+    const venusChain = L.PLANET_LAYERS.venus ?? [];
+    const venusGround = L.GROUND_CFG.venus;
+    const venusMarks = (PLANET_LIST.find((p) => p.id === 'venus')?.ground?.marks ?? []);
+    assert(
+      '38j 金星能从云下走到地表（程序化玄武岩平原 + 4 条带正文的标注）',
+      venusChain.includes('ground') &&
+        !!venusGround &&
+        venusMarks.length === 4 &&
+        venusMarks.every((m) => Array.isArray(m.detail) && m.detail.length > 0),
+      JSON.stringify({ chain: venusChain, marks: venusMarks.length })
+    );
+    const gasGiants = ['jupiter', 'saturn', 'uranus', 'neptune'];
+    assert(
+      '38k 气态巨行星没有地表层（云下就是底）',
+      gasGiants.every((id) => !(L.PLANET_LAYERS[id] ?? []).includes('ground')),
+      JSON.stringify(gasGiants.map((id) => [id, L.PLANET_LAYERS[id]]))
+    );
+
+    /* 每颗走程序化地表的天体都要声明"招牌地形"（坑/沟脊），
+       否则又回到"所有星球地表长得一样、只是换了配色"。
+       有实测 DEM 或真实全景的五颗（火卫一/木卫一/木卫二/土卫二/土卫六）和地球不在此列。 */
+    const procedural = Object.entries(L.GROUND_CFG)
+      .filter(([, c]) => !c.heightfield && !c.panorama)
+      .map(([id]) => id);
+    const noLandform = procedural.filter((id) => {
+      const c = L.GROUND_CFG[id];
+      const hasCrater = (c.craterDensity ?? 0) > 0;
+      const hasGroove = (c.grooveAmp ?? 0) > 0;
+      return !(hasCrater || hasGroove);
+    });
+    assert(
+      '38l 程序化地表都带地貌特征（撞击坑或构造沟脊）',
+      noLandform.length === 0,
+      `没地貌：${noLandform.join(',') || '无'}（程序化地表共 ${procedural.length} 颗）`
+    );
+    const craterBodies = procedural.filter((id) => (L.GROUND_CFG[id].craterDensity ?? 0) >= 0.8);
+    assert(
+      '38m 坑密度饱和的天体 ≥5 颗（月球/水星/木卫四/土卫一/土卫八…）',
+      craterBodies.length >= 5,
+      JSON.stringify(craterBodies)
+    );
+    /* 招牌地标：至少 12 颗带具名地貌；天王星三颗大卫星 + 金星必须各有一座，
+       否则它们要么都是灰白冰壳、要么只是一片平原，场景里根本分不出谁是谁 */
+    const lmIds = Object.keys(L.GROUND_CFG).filter((id) => L.GROUND_CFG[id].landmark);
+    const uranian = ['titania', 'ariel', 'oberon', 'umbriel'];
+    const uranianMissing = uranian.filter((id) => !L.GROUND_CFG[id]?.landmark);
+    assert(
+      '38n 招牌地标 ≥12 颗，天王星三颗大卫星 + 金星各有一座',
+      lmIds.length >= 12 && uranianMissing.length === 0 && !!L.GROUND_CFG.venus?.landmark,
+      `有地标 ${lmIds.length} 颗：${lmIds.join(',')}；缺：${uranianMissing.join(',') || '无'}；金星地标 ${L.GROUND_CFG.venus?.landmark ? '有' : '无'}`
+    );
+    const KNOWN_LM = ['canyon', 'ridge', 'scarp', 'shield', 'bowl', 'rings', 'steps', 'peak', 'massif'];
+    const badLm = lmIds.filter((id) => !KNOWN_LM.includes(L.GROUND_CFG[id].landmark.type));
+    assert(
+      '38o 地标类型都在 ground.js _landmarkHeight 的实现里',
+      badLm.length === 0,
+      badLm.map((id) => `${id}:${L.GROUND_CFG[id].landmark.type}`).join(',') || '无'
+    );
+
+
+    /* 火卫一用真实 USGS/ESA DEM：配置和来源必须对得上 */
     const hf = L.GROUND_CFG.phobos?.heightfield;
     assert(
       '38c 火卫一地表使用 USGS/ESA 真实 DEM',

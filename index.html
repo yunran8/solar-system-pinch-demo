@@ -277,8 +277,23 @@
   <p class="scale-note" id="scaleNote">示意：行星大小做了夸张，轨道也是压缩的</p>
 </div>
 
-<!-- 右下：手势面板 -->
-<aside id="panel">
+<!-- 左下：时间轴 + 分享/海报（只在太阳系视角有意义，切到别的层自动收起） -->
+<div id="timeBar" class="time-bar" hidden>
+  <span class="time-label">时间</span>
+  <button type="button" id="timePlay" class="time-play" aria-label="暂停时间" title="暂停 / 继续">❚❚</button>
+  <div class="scale-seg" id="timeSeg">
+    <button type="button" class="scale-opt on" data-years="0.05" title="1 秒 = 18 天">18 天/秒</button>
+    <button type="button" class="scale-opt" data-years="0.5" title="1 秒 = 半年">半年/秒</button>
+    <button type="button" class="scale-opt" data-years="2" title="1 秒 = 2 年">2 年/秒</button>
+  </div>
+  <span class="time-date" id="timeDate">2026-12-12</span>
+  <div class="tool-row">
+    <button type="button" id="shareBtn" class="tool-btn">复制视角链接</button>
+    <button type="button" id="posterBtn" class="tool-btn">导出海报</button>
+  </div>
+</div>
+
+<!-- 右下：手势面板 --><aside id="panel">
   <div class="cam">
     <video id="cam" playsinline muted autoplay></video>
     <canvas id="skel" width="320" height="240"></canvas>
