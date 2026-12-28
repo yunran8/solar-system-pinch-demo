@@ -2,54 +2,64 @@
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
+rem ---------------------------------------------------------------
+rem  NOTE 1: keep this file pure ASCII.
+rem    Chinese here breaks on a GBK console (code page 936):
+rem    cmd re-parses UTF-8 bytes as GBK and every line explodes.
+rem  NOTE 2: do NOT use  for %%P in ("...\*...")  to find node.
+rem    A quoted wildcard is NOT expanded by cmd - tested, it yields
+rem    nothing. Iterate directories with  for /d  instead.
+rem ---------------------------------------------------------------
+
 set "PORT=8123"
 set "URL=http://127.0.0.1:%PORT%/"
 
 echo.
-echo   太阳系 · 手势演示
+echo   Solar System Gesture Demo
 echo   ----------------------------------------
-echo   地址: %URL%
-echo   关掉这个窗口 = 停止服务
+echo   URL: %URL%
+echo   Keep this window open. Closing it stops the server.
 echo.
 
-rem ---- 找一个能用的 node ----
+rem ---- locate node ----
 set "NODE="
 where node >nul 2>nul && set "NODE=node"
 
 if not defined NODE (
-  for %%P in ("%USERPROFILE%\.dsh\dsh-runtimes\*\dependencies\node\bin\node.exe") do (
-    if exist "%%~fP" set "NODE=%%~fP"
+  for /d %%D in ("%USERPROFILE%\.dsh\dsh-runtimes\*") do (
+    if exist "%%~fD\dependencies\node\bin\node.exe" set "NODE=%%~fD\dependencies\node\bin\node.exe"
   )
 )
 
 if not defined NODE (
   if exist "%ProgramFiles%\nodejs\node.exe" set "NODE=%ProgramFiles%\nodejs\node.exe"
 )
+
 if not defined NODE (
   if exist "%LOCALAPPDATA%\Programs\nodejs\node.exe" set "NODE=%LOCALAPPDATA%\Programs\nodejs\node.exe"
 )
 
 if not defined NODE (
-  echo   [x] 没找到 Node.js。
+  echo   [x] Node.js not found.
   echo.
-  echo   这个演示需要一个本地服务（浏览器只在 localhost / https 下
-  echo   才允许用摄像头），所以不能直接双击 index.html。
+  echo   This demo needs a local server: browsers only allow
+  echo   camera access on localhost or https - not from file://.
   echo.
-  echo   装一个 Node.js 就能用了: https://nodejs.org/
+  echo   Install Node.js first: https://nodejs.org/
   echo.
   pause
   exit /b 1
 )
 
-echo   用这个 node: !NODE!
+echo   Node: !NODE!
 echo.
 
-rem 服务起来后再开浏览器
-start "" /b cmd /c "timeout /t 2 >nul & start "" %URL%"
+rem open the browser a couple of seconds later
+start "" /b cmd /c "timeout /t 2 >nul & start %URL%"
 
 "!NODE!" serve.mjs %PORT%
 
 echo.
-echo   服务已停止。
+echo   Server stopped.
 pause
 endlocal

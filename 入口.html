@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>入口 · 太阳系手势演示</title>
+<title>探索地图 · ORBIT 太阳系探索计划</title>
 <style>
   :root {
     --bg: #04060c;
@@ -80,13 +80,73 @@
     font: 11px/1 ui-monospace, Consolas, monospace; padding: 2px 6px; border-radius: 5px;
     border: 1px solid var(--line); color: var(--dim); background: rgba(255,255,255,.03);
   }
+  .wrap { max-width: 1120px; }
+  header { position: relative; padding: 25px 0 8px; }
+  header::after {
+    content: ''; position: absolute; right: 4%; top: 12px; width: 190px; height: 190px;
+    border: 1px solid rgba(240,201,135,.1); border-radius: 50%; pointer-events: none;
+    box-shadow: 0 0 0 20px rgba(240,201,135,.018), 0 0 0 46px rgba(120,160,218,.018);
+  }
+  header::before {
+    content: ''; position: absolute; right: calc(4% + 100px); top: 88px; width: 11px; height: 11px;
+    border-radius: 50%; background: var(--gold); box-shadow: 0 0 20px rgba(240,201,135,.55);
+  }
+  header > * { position: relative; z-index: 1; }
+  .eyebrow { letter-spacing: .22em; }
+  h1 { margin-top: 16px; font-size: clamp(36px, 5vw, 54px); letter-spacing: .02em; }
+  .lead { max-width: 68ch; line-height: 1.85; }
+  section { margin-top: 42px; }
+  h2 { font-size: 11px; }
+  a.card { min-height: 72px; padding: 14px 15px; border-color: rgba(180,197,224,.12); background: rgba(13,20,33,.64); }
+  a.card:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(0,0,0,.18); }
+  a.card b { font-size: 14px; }
+  a.card span { color: #8e93a0; }
+  a.primary { min-height: 48px; align-items: center; }
+  .catalog-tools {
+    display: grid; grid-template-columns: minmax(220px,1fr) auto; align-items: center; gap: 14px;
+    margin: 32px 0 12px; padding: 14px; border: 1px solid rgba(180,197,224,.12); border-radius: 14px;
+    background: rgba(9,14,24,.66); backdrop-filter: blur(10px);
+  }
+  .catalog-search { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .catalog-search > span { color: var(--gold); font-size: 16px; }
+  .catalog-search input {
+    flex: 1; min-width: 0; padding: 10px 11px; border: 1px solid rgba(180,197,224,.15); border-radius: 9px;
+    background: rgba(255,255,255,.035); color: var(--ink); font: inherit; outline: none;
+  }
+  .catalog-search input::placeholder { color: #747b89; }
+  .catalog-search input:focus { border-color: rgba(240,201,135,.52); box-shadow: 0 0 0 3px rgba(240,201,135,.08); }
+  .catalog-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+  .filter-chip {
+    padding: 7px 10px; border: 1px solid rgba(180,197,224,.14); border-radius: 999px; background: rgba(255,255,255,.025);
+    color: #979eac; font-size: 11px; transition: color .18s,background .18s,border-color .18s;
+  }
+  .filter-chip:hover,.filter-chip.active { border-color: rgba(240,201,135,.4); background: rgba(240,201,135,.1); color: var(--gold); }
+  .catalog-status { min-height: 18px; margin: 6px 3px 0; color: #828a98; font-size: 11px; }
+  .catalog-status b { color: var(--gold); font-weight: 550; }
+  a:focus-visible,button:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+  a.card[hidden],.mrow a[hidden],section[hidden] { display: none !important; }
+  @media (max-width: 680px) {
+    body { padding: 26px 16px 46px; }
+    header { padding-top: 8px; }
+    header::after { right: -70px; top: 8px; width: 150px; height: 150px; }
+    header::before { right: 4px; top: 76px; }
+    h1 { font-size: 37px; }
+    section { margin-top: 30px; }
+    .catalog-tools { grid-template-columns: 1fr; gap: 10px; margin-top: 25px; padding: 11px; }
+    .catalog-filters { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; }
+    .filter-chip { flex: none; }
+    .g4,.g3 { grid-template-columns: repeat(auto-fit,minmax(145px,1fr)); }
+    .mrow { gap: 6px; }
+    .mrow b { flex-basis: 52px; }
+    footer { margin-top: 32px; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow">SATURN / PLANETS · GESTURE DEMO</div>
-    <h1>入口</h1>
+    <div class="eyebrow">ORBIT / SOLAR SYSTEM EXPLORER</div>
+    <h1>探索地图</h1>
     <p class="lead">
       摄像头手势（或鼠标）操作的三维太阳系：八颗行星都能点开，土星还能一路钻到云顶与云下；
       其余行星各有云顶 / 云下 / 地表，主要卫星挂在天上、有的能落到地表。
@@ -104,7 +164,19 @@
     </div>
   </section>
 
-  <section>
+  <div class="catalog-tools" role="search">
+    <label class="catalog-search"><span aria-hidden="true">⌕</span><input id="catalogSearch" type="search" autocomplete="off" placeholder="搜索行星、卫星、地表或关键词" aria-label="搜索探索目的地" /></label>
+    <div class="catalog-filters" aria-label="筛选探索类型">
+      <button class="filter-chip active" type="button" data-filter="all" aria-pressed="true">全部</button>
+      <button class="filter-chip" type="button" data-filter="planet" aria-pressed="false">行星</button>
+      <button class="filter-chip" type="button" data-filter="layer" aria-pressed="false">深入层</button>
+      <button class="filter-chip" type="button" data-filter="moon" aria-pressed="false">卫星</button>
+      <button class="filter-chip" type="button" data-filter="tool" aria-pressed="false">工具</button>
+    </div>
+  </div>
+  <p id="catalogStatus" class="catalog-status" aria-live="polite"></p>
+
+  <section data-catalog="planet">
     <h2>行星近景 · 八颗</h2>
     <div class="grid g4">
       <a class="card" href="./?planet=mercury&auto=mouse"><b>水星</b><span>MERCURY · 再往下 = 地表</span></a>
@@ -118,14 +190,14 @@
     </div>
   </section>
 
-  <section>
+  <section data-catalog="layer">
     <h2>深入层 · 直接跳过去</h2>
     <div class="grid g3">
       <a class="card" href="./?planet=venus&level=2&auto=mouse"><b>金星 · 云顶</b><span>硫酸云顶，几乎没特征</span></a>
       <a class="card" href="./?planet=venus&level=3&auto=mouse"><b>金星 · 云下</b><span>464 °C、92 巴的橙黄世界</span></a>
       <a class="card" href="./?planet=earth&level=2&auto=mouse"><b>地球 · 云顶</b><span>积云之上 7 km</span></a>
       <a class="card" href="./?planet=earth&level=3&auto=mouse"><b>地球 · 海岸</b><span>海面 / 沙滩 / 天上挂着月亮</span></a>
-      <a class="card" href="./?planet=mars&level=2&auto=mouse"><b>火星 · 地表</b><span>沙丘 + 奥林匹斯山剪影</span></a>
+      <a class="card" href="./?planet=mars&level=2&auto=mouse"><b>火星 · 地表</b><span>六轮探测车 + 沙丘 + 奥林匹斯山剪影</span></a>
       <a class="card" href="./?planet=jupiter&level=2&auto=mouse"><b>木星 · 云顶</b><span>云带之上，云间闪电</span></a>
       <a class="card" href="./?planet=jupiter&level=3&auto=mouse"><b>木星 · 云下</b><span>被上方阳光照亮的云底</span></a>
       <a class="card" href="./?planet=jupiter&level=4&auto=mouse"><b>木星 · 深处</b><span>推测剖面 · 金属氢边界</span></a>
@@ -140,7 +212,7 @@
     </div>
   </section>
 
-  <section>
+  <section data-catalog="moon">
     <h2>卫星地表 · 18 颗都能落下去</h2>
     <div class="moons">
       <div class="mrow"><b>地球</b><a href="./?ground=moon&auto=mouse">月球</a></div>
@@ -156,7 +228,7 @@
     </p>
   </section>
 
-  <section>
+  <section data-catalog="tool">
     <h2>工具与自检</h2>
     <div class="grid g4">
       <a class="card" href="./selftest.html"><b>自测</b><span>38 条断言，不需要摄像头</span></a>
@@ -167,10 +239,58 @@
   </section>
 
   <footer>
-    <b>鼠标操作：</b>移动准星 · 左键 = 往下进一层 · 右键 / <kbd>Esc</kbd> = 退回 · <kbd>Q</kbd> 切换画质<br />
+    <b>鼠标 / 触屏：</b>拖动背景 = 环视 · 滚轮 / 双指 = 缩放 · 点选行星 = 深入 · 右键 / <kbd>Esc</kbd> = 退回 · <kbd>R</kbd> = 复位视角<br />
+    <b>地表探测车：</b>启动车辆后按住 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 或使用屏幕方向键，可开启自动巡航；拖动画面环顾地形<br />
+    <b>星图导航：</b>左侧行星列表或数字 <kbd>1–8</kbd> = 选星 · <kbd>Home</kbd> = 返回太阳系星图<br />
     <b>手势操作：</b>捏合 = 解锁 · 张开 = 往下 · 五指聚拢保持 = 退回（每一层都要先捏合解锁）<br />
     <b>在线版：</b><a href="https://yunran8.github.io/solar-system-pinch-demo/" style="color:var(--dim)">yunran8.github.io/solar-system-pinch-demo</a>（Pages 部署在 main 分支，推送即自动更新）
   </footer>
 </div>
+<script>
+  (() => {
+    const search = document.getElementById('catalogSearch');
+    const status = document.getElementById('catalogStatus');
+    const filterButtons = [...document.querySelectorAll('[data-filter]')];
+    const sections = [...document.querySelectorAll('section[data-catalog]')];
+    let activeFilter = 'all';
+
+    function updateCatalog() {
+      const query = search.value.trim().toLocaleLowerCase('zh-CN');
+      let visibleCount = 0;
+
+      sections.forEach(section => {
+        const type = section.dataset.catalog;
+        const sectionText = section.querySelector('h2')?.textContent || '';
+        const items = [...section.querySelectorAll(type === 'moon' ? '.mrow a' : 'a.card')];
+        let sectionCount = 0;
+        items.forEach(item => {
+          const parentText = type === 'moon' ? item.closest('.mrow')?.querySelector('b')?.textContent || '' : '';
+          const matchesText = `${sectionText} ${parentText} ${item.textContent}`.toLocaleLowerCase('zh-CN').includes(query);
+          const visible = (activeFilter === 'all' || activeFilter === type) && matchesText;
+          item.hidden = !visible;
+          if (visible) sectionCount++;
+        });
+        section.hidden = sectionCount === 0;
+        visibleCount += sectionCount;
+      });
+
+      status.innerHTML = visibleCount
+        ? `显示 <b>${visibleCount}</b> 项探索入口`
+        : '没有找到匹配目的地，试试其他关键词或筛选类型。';
+    }
+
+    search.addEventListener('input', updateCatalog);
+    filterButtons.forEach(button => button.addEventListener('click', () => {
+      activeFilter = button.dataset.filter;
+      filterButtons.forEach(other => {
+        const active = other === button;
+        other.classList.toggle('active', active);
+        other.setAttribute('aria-pressed', String(active));
+      });
+      updateCatalog();
+    }));
+    updateCatalog();
+  })();
+</script>
 </body>
 </html>

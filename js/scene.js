@@ -255,8 +255,13 @@ export class SpaceScene {
 
     // 绕日相机
     this.orbitAngle = 0;
-    this.orbitRadius = 19.0;
-    this.orbitHeight = 8.2;
+    // 竖屏需要拉远镜头，才不会只看到太阳和内行星；横屏仍保持电影式近景构图。
+    this.portraitFrame = window.innerWidth / Math.max(1, window.innerHeight) < 0.82;
+    this.defaultOrbitRadius = this.portraitFrame ? 72 : 19.0;
+    this.defaultOrbitHeight = this.portraitFrame ? 31.1 : 8.2;
+    this.orbitRadius = this.defaultOrbitRadius;
+    this.orbitHeight = this.defaultOrbitHeight;
+    this.orbitAutoFraming = true;
     // 镜头保持不动：自动公转会让土星在屏幕上漂移、时而贴近镜头变成一堵墙，
     // 用手去瞄一个会跑的目标基本不可能
     this.orbitSpeed = 0;
@@ -320,6 +325,7 @@ export class SpaceScene {
     this._buildStars();
     this._buildSun();
     this._buildOrbits();
+    this._buildAsteroidBelt();
     this._buildSaturn();
     this._buildPlanets();
 
@@ -670,6 +676,48 @@ export class SpaceScene {
     this.scene.add(this.ringGroup);
   }
 
+  /* 主小行星带：在火星与木星之间用稀疏的暖色岩块勾出真实的空间层次。
+     每颗粒子都只是示意尺寸；密度刻意压低，避免被误看成连续的实体圆环。 */
+  _buildAsteroidBelt() {
+    const count = 980;
+    const rnd = mulberry32(20261218);
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const palette = [
+      [0.42, 0.37, 0.31], [0.56, 0.43, 0.31], [0.35, 0.39, 0.43],
+      [0.64, 0.53, 0.39], [0.29, 0.33, 0.38],
+    ];
+    for (let i = 0; i < count; i++) {
+      const a = rnd() * Math.PI * 2;
+      // 轨道做成有宽度的带，颗粒略微离开黄道面，避免像一条完美平面线。
+      const r = 5.55 + Math.pow(rnd(), 0.82) * 0.62;
+      const y = (rnd() - 0.5) * 0.44 + Math.sin(a * 3.0 + rnd() * 0.8) * 0.035;
+      positions[i * 3] = Math.cos(a) * r;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = Math.sin(a) * r;
+      const shade = palette[Math.floor(rnd() * palette.length)];
+      const gain = 0.72 + rnd() * 0.5;
+      colors[i * 3] = shade[0] * gain;
+      colors[i * 3 + 1] = shade[1] * gain;
+      colors[i * 3 + 2] = shade[2] * gain;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const material = new THREE.PointsMaterial({
+      size: 0.045,
+      sizeAttenuation: true,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    });
+    this.asteroidBelt = new THREE.Points(geometry, material);
+    this.asteroidBelt.frustumCulled = false;
+    this.asteroidBelt.renderOrder = 1;
+    this.scene.add(this.asteroidBelt);
+  }
+
   _buildSaturn() {
     this.saturnGroup = new THREE.Group();
     this.saturnGroup.position.copy(this.homePos);
@@ -720,7 +768,7 @@ export class SpaceScene {
     this.scene.add(this.saturnGroup);
   }
 
-  /* 其余七颗行星：只做展示，不参与命中判定，也打不开 */
+  /* 概览层的其余七颗行星：保持统一的轨道材质与命中入口，可直接选中深入 */
   _buildPlanets() {
     this.planetsGroup = new THREE.Group();
     this.planets = [];
@@ -1062,6 +1110,8 @@ export class SpaceScene {
     for (const o of this.ringMats) {
       o.mat.opacity = o.base * (1 - dim * 0.88);
     }
+    this.asteroidBelt.rotation.y += dt * 0.0015;
+    this.asteroidBelt.material.opacity = 0.68 * (1 - dim * 0.92);
 
     // 选中之后，其他行星淡出，别和选中的那颗抢画面
     const planetFade = Math.max(0, 1 - dim * 2.4);
@@ -1202,6 +1252,17 @@ export class SpaceScene {
   resize() {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
+    const portrait = w / Math.max(1, h) < 0.82;
+    if (portrait !== this.portraitFrame) {
+      this.portraitFrame = portrait;
+      this.defaultOrbitRadius = portrait ? 72 : 19.0;
+      this.defaultOrbitHeight = portrait ? 31.1 : 8.2;
+      if (this.orbitAutoFraming) {
+        this.orbitRadius = this.defaultOrbitRadius;
+        this.orbitHeight = this.defaultOrbitHeight;
+        this._applyOrbitCamera();
+      }
+    }
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

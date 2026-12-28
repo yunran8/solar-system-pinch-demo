@@ -30,7 +30,8 @@
 
 > 仓库里已经包含 `vendor/`（three.js）和 `assets/hand_landmarker.task`（MediaPipe 手部模型），
 > 克隆下来双击 `启动演示.bat` 就能跑，不需要联网下载。
-> 第三方许可：three.js（MIT）、MediaPipe Tasks Vision 与 hand_landmarker 模型（Apache 2.0）、地球贴图（NASA Blue Marble）、
+> 第三方许可与来源：three.js（MIT）、MediaPipe Tasks Vision 与 hand_landmarker 模型（Apache 2.0）、地球贴图（NASA Blue Marble）、
+> 毅力号探测车模型（NASA / Jet Propulsion Laboratory，见 <https://science.nasa.gov/3d-resources/mars-2020-perseverance-rover/>）、
 > 其余行星贴图（Solar System Scope，CC BY 4.0，见 <https://www.solarsystemscope.com/textures/>）。
 
 ### 线上（GitHub Pages）第一次开摄像头会等一会儿
@@ -208,7 +209,9 @@
                  五指聚拢保持（约 0.9 秒，带百分比） → 退回太阳系
 ```
 
-鼠标：点行星 → 进入；点击任意处 / 右键 / `Esc` → 退回。近景里准星可以环视（小幅环绕）。
+鼠标 / 触屏：拖动太阳系背景可环视，滚轮 / 双指缩放；点击行星可进入，右键 / `Esc` 退回。星图列表或数字 `1–8` 可快速选星，`R` 复位视角。
+
+到达行星或卫星地表后，可在右下角驾驶探测车。车体使用 NASA / JPL 的毅力号 3D 模型，保存在 `vendor/rover/perseverance.glb`；首次载入约数秒，之后由本地缓存复用。按住 `W/A/S/D` 或方向键驾驶，屏幕方向键支持触屏操作；自动巡航会持续前进，镜头切到偏侧跟车视角，六轮随行驶转动，速度、里程和行驶尘迹实时更新。驾驶时知识标注自动淡出，切回徒步后恢复。
 
 ## 继续往下：云顶 / 云下 / 地表（八颗行星都能钻）
 
@@ -712,7 +715,7 @@ http://127.0.0.1:8123/selftest.html
 
 ## 面板怎么看
 
-右下角三行：`姿态 / 匹配 / 帧率`
+右上角面板：`姿态 / 匹配 / 帧率 / 画质`
 
 **匹配**那一栏是两个数字，例如 `0.42 / 6.10`：
 
@@ -761,6 +764,7 @@ js/clouddeck.js     云顶（通用第一人称）：纬向云带 / 地平线霾
 js/undercloud.js    云下（通用第一人称）：被照亮的云底 + 深渊 + 闪电
 js/ground.js        地表（通用第一人称）：程序化地形 + 真实 DEM（火卫一/木卫一/木卫二/土卫二/土卫六）+ 电影近景细节
 js/ground-detail.js 可平铺细节贴图（法线 + 颗粒反照率，程序生成一次缓存）
+vendor/rover/       NASA / JPL 毅力号探测车 GLB 模型
 js/layers.js        各行星的层配置（PLANET_LAYERS / CLOUD_CFG / UNDER_CFG / GROUND_CFG）
 js/titan.js        旧土卫六程序化湖/沙丘场景（保留代码，现已改走通用地表）
 vendor/phobos/      火卫一地形：USGS/ESA DEM（8-bit 高度图）+ SRC 影像裁片

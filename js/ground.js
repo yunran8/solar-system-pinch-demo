@@ -1,5 +1,165 @@
 import * as THREE from 'three';
 import { getDetailMaps } from './ground-detail.js';
+import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from '../vendor/three/examples/jsm/loaders/DRACOLoader.js';
+import { clone as cloneSkeleton } from '../vendor/three/examples/jsm/utils/SkeletonUtils.js';
+
+let perseveranceModelPromise = null;
+let perseveranceDracoLoader = null;
+function loadPerseveranceTemplate() {
+  if (!perseveranceModelPromise) {
+    perseveranceModelPromise = new Promise((resolve, reject) => {
+      const loader = new GLTFLoader();
+      perseveranceDracoLoader ??= new DRACOLoader().setDecoderPath(
+        new URL('../vendor/three/examples/jsm/libs/draco/gltf/', import.meta.url).href
+      );
+      perseveranceDracoLoader.setWorkerLimit(4);
+      loader.setDRACOLoader(perseveranceDracoLoader);
+      const url = new URL('../vendor/rover/perseverance.glb', import.meta.url).href;
+      loader.load(url, (gltf) => resolve(gltf.scene), undefined, reject);
+    });
+  }
+  return perseveranceModelPromise;
+}
+
+/* NASA groups the wheel surfaces by material, not by wheel. Separate the
+   connected pieces and give each of the six wheel assemblies its own pivot. */
+function buildPerseveranceWheelRig(model) {
+  const wheelRoot = model.getObjectByName('Wheels_objs');
+  if (!wheelRoot) return { pivots: [], radius: 0.37 };
+
+  const componentsFor = (mesh) => {
+    const geometry = mesh.geometry;
+    const position = geometry.getAttribute('position');
+    if (!position) return [];
+    const rawIndices = geometry.index?.array;
+    if (!rawIndices?.length) return [];
+
+    const parent = new Uint32Array(position.count);
+    for (let i = 0; i < parent.length; i++) parent[i] = i;
+    const find = (value) => {
+      let root = value;
+      while (parent[root] !== root) root = parent[root];
+      while (parent[value] !== value) {
+        const next = parent[value];
+        parent[value] = root;
+        value = next;
+      }
+      return root;
+    };
+    for (let i = 0; i < rawIndices.length; i += 3) {
+      const a = find(rawIndices[i]);
+      const b = find(rawIndices[i + 1]);
+      const c = find(rawIndices[i + 2]);
+      parent[b] = a;
+      parent[c] = a;
+    }
+
+    const groups = new Map();
+    for (let i = 0; i < position.count; i++) {
+      const root = find(i);
+      if (!groups.has(root)) groups.set(root, { vertices: [], indices: [] });
+      groups.get(root).vertices.push(i);
+    }
+    for (let i = 0; i < rawIndices.length; i += 3) {
+      const root = find(rawIndices[i]);
+      const component = groups.get(root);
+      component.indices.push(rawIndices[i], rawIndices[i + 1], rawIndices[i + 2]);
+    }
+
+    mesh.updateMatrix();
+    const point = new THREE.Vector3();
+    return [...groups.values()].map((component) => {
+      const min = new THREE.Vector3(Infinity, Infinity, Infinity);
+      const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      for (const vertex of component.vertices) {
+        point.fromBufferAttribute(position, vertex).applyMatrix4(mesh.matrix);
+        min.min(point);
+        max.max(point);
+      }
+      return {
+        ...component,
+        center: min.clone().add(max).multiplyScalar(0.5),
+        size: max.sub(min),
+      };
+    });
+  };
+
+  const sourceMeshes = wheelRoot.children.filter((node) => node.isMesh);
+  const splitMeshes = sourceMeshes.map((mesh) => ({ mesh, components: componentsFor(mesh) }));
+  const tireMesh = splitMeshes.find(({ mesh }) => /aluminum_black/i.test(mesh.material?.name ?? ''));
+  const tires = (tireMesh?.components ?? []).filter((part) => (
+    part.vertices.length > 1000 && part.size.y > 0.4 && part.size.z > 0.4 && part.size.x < 0.45
+  ));
+  if (tires.length !== 6 || splitMeshes.some(({ components }) => !components.length)) {
+    return { pivots: [], radius: 0.37 };
+  }
+
+  const anchors = tires.map((tire) => tire.center);
+  const radius = tires.reduce((sum, tire) => sum + Math.max(tire.size.y, tire.size.z) * 0.5, 0) / tires.length;
+  const normalMatrix = new THREE.Matrix3();
+  const sourcePoint = new THREE.Vector3();
+  const sourceNormal = new THREE.Vector3();
+  const pivotGroups = anchors.map((center, index) => {
+    const pivot = new THREE.Group();
+    pivot.name = `Perseverance wheel ${index + 1}`;
+    pivot.position.copy(center);
+    wheelRoot.add(pivot);
+    return pivot;
+  });
+
+  for (const { mesh, components } of splitMeshes) {
+    normalMatrix.getNormalMatrix(mesh.matrix);
+    for (const component of components) {
+      let wheelIndex = 0;
+      let nearest = Infinity;
+      anchors.forEach((center, index) => {
+        const distance = center.distanceToSquared(component.center);
+        if (distance < nearest) { nearest = distance; wheelIndex = index; }
+      });
+
+      const remap = new Map();
+      component.vertices.forEach((oldIndex, newIndex) => remap.set(oldIndex, newIndex));
+      const geometry = new THREE.BufferGeometry();
+      for (const [name, attribute] of Object.entries(mesh.geometry.attributes)) {
+        const array = new attribute.array.constructor(component.vertices.length * attribute.itemSize);
+        component.vertices.forEach((oldIndex, newIndex) => {
+          const to = newIndex * attribute.itemSize;
+          const from = oldIndex * attribute.itemSize;
+          if (name === 'position') {
+            sourcePoint.fromBufferAttribute(attribute, oldIndex).applyMatrix4(mesh.matrix).sub(anchors[wheelIndex]);
+            array[to] = sourcePoint.x; array[to + 1] = sourcePoint.y; array[to + 2] = sourcePoint.z;
+          } else if (name === 'normal') {
+            sourceNormal.fromBufferAttribute(attribute, oldIndex).applyMatrix3(normalMatrix).normalize();
+            array[to] = sourceNormal.x; array[to + 1] = sourceNormal.y; array[to + 2] = sourceNormal.z;
+          } else if (name === 'tangent' && attribute.itemSize >= 3) {
+            sourceNormal.fromBufferAttribute(attribute, oldIndex).transformDirection(mesh.matrix);
+            array[to] = sourceNormal.x; array[to + 1] = sourceNormal.y; array[to + 2] = sourceNormal.z;
+            for (let i = 3; i < attribute.itemSize; i++) array[to + i] = attribute.array[from + i];
+          } else {
+            for (let i = 0; i < attribute.itemSize; i++) array[to + i] = attribute.array[from + i];
+          }
+        });
+        geometry.setAttribute(name, new THREE.BufferAttribute(array, attribute.itemSize, attribute.normalized));
+      }
+      const IndexArray = component.vertices.length > 65535 ? Uint32Array : Uint16Array;
+      geometry.setIndex(new THREE.BufferAttribute(
+        new IndexArray(component.indices.map((index) => remap.get(index))), 1
+      ));
+      geometry.computeBoundingSphere();
+
+      const part = new THREE.Mesh(geometry, mesh.material);
+      part.name = mesh.name;
+      part.castShadow = true;
+      part.receiveShadow = true;
+      part.renderOrder = mesh.renderOrder;
+      pivotGroups[wheelIndex].add(part);
+    }
+  }
+
+  for (const mesh of sourceMeshes) wheelRoot.remove(mesh);
+  return { pivots: pivotGroups, radius };
+}
 
 /* ============================================================
    地表（第一人称）—— 通用版
@@ -883,6 +1043,19 @@ export class GroundScene {
     // 站到"真正的地面"上：坑和沟脊现在是几何，不是贴图
     this.cameraBaseHeight = this._terrainHeight(0, 0);
     this.camera.position.set(0, this.cameraBaseHeight + (cfg.eye ?? 1.7), 0);
+    this.roverDriving = false;
+    this.roverCruise = false;
+    this.roverInput = { forward: 0, turn: 0 };
+    this.roverX = window.innerWidth <= 640 ? -1.0 : -4.2;
+    this.roverZ = 12;
+    this.roverHeading = 0;
+    this.roverDistance = 0;
+    this.roverSpeed = 0;
+    this.roverReady = false;
+    this.roverCameraMix = 0;
+    this.roverWheelAngle = 0;
+    this.roverWheelRadius = 0.37;
+    this._buildRover();
     this._updateCamera();
 
     /* 知识标注的锚点：相机朝 +Z，所以往 +Z 前方摆。
@@ -910,6 +1083,254 @@ export class GroundScene {
   }
 
   /* ---------- 真实 360° 全景（地球地表） ---------- */
+
+  /* 探测车：先准备本地轻量占位模型，再换成 NASA/JPL 毅力号精细模型。
+     位置、转向、车速、里程和扬尘由同一套地表驾驶逻辑更新。 */
+  _buildRover() {
+    const rover = new THREE.Group();
+    rover.name = 'ORBIT exploration rover';
+
+    // 地表本身使用自定义着色器，额外给机械车体一套同方向的物理光照。
+    const roverAmbient = new THREE.HemisphereLight(0xdbe9f7, 0x453526, 1.45);
+    this.scene.add(roverAmbient);
+    const roverSun = new THREE.DirectionalLight(this.cfg.sunColor ?? 0xffead0, 3.6);
+    roverSun.position.copy(this.sunDir).multiplyScalar(100);
+    this.scene.add(roverSun);
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: '#e1dacb', roughness: 0.72, metalness: 0.22,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: '#75818b', roughness: 0.46, metalness: 0.72,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({
+      color: '#20252a', roughness: 0.94, metalness: 0.04,
+    });
+    const panelMat = new THREE.MeshStandardMaterial({
+      color: '#142b43', roughness: 0.38, metalness: 0.42,
+      emissive: '#081726', emissiveIntensity: 0.72,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: '#d9a65e', roughness: 0.42, metalness: 0.64,
+    });
+    const lensMat = new THREE.MeshStandardMaterial({
+      color: '#7ec6eb', roughness: 0.2, metalness: 0.2,
+      emissive: '#19445c', emissiveIntensity: 0.85,
+    });
+
+    const box = (parent, size, position, material, bevel = 0) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
+      mesh.position.set(...position);
+      if (bevel) {
+        // 轻微圆角以外的包络仍然保持清晰的机械棱线。
+        mesh.scale.set(1, 1, 1);
+      }
+      parent.add(mesh);
+      return mesh;
+    };
+    const cylinder = (parent, radiusTop, radiusBottom, height, segments, position, material, rotation = null) => {
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments), material);
+      mesh.position.set(...position);
+      if (rotation) mesh.rotation.set(...rotation);
+      parent.add(mesh);
+      return mesh;
+    };
+    const beam = (parent, a, b, radius, material) => {
+      const start = new THREE.Vector3(...a);
+      const end = new THREE.Vector3(...b);
+      const delta = end.clone().sub(start);
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), material);
+      mesh.position.copy(start).add(end).multiplyScalar(0.5);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+      parent.add(mesh);
+      return mesh;
+    };
+
+    // 悬挂骨架与仪器舱
+    box(rover, [1.48, 0.24, 1.55], [0, 0.95, 0], trimMat);
+    box(rover, [1.34, 0.42, 1.18], [0, 1.25, -0.08], bodyMat);
+    box(rover, [0.92, 0.1, 0.66], [0, 1.51, -0.15], trimMat);
+    box(rover, [0.66, 0.06, 0.72], [0, 1.50, -0.09], goldMat);
+    box(rover, [0.38, 0.04, 0.28], [0, 1.55, 0.42], darkMat);
+    box(rover, [0.22, 0.12, 0.16], [-0.48, 1.49, 0.32], lensMat);
+    box(rover, [0.22, 0.12, 0.16], [0.48, 1.49, 0.32], lensMat);
+
+    // 备用模型车顶板。
+    for (const side of [-1, 1]) {
+      const panel = box(rover, [0.68, 0.055, 1.05], [side * 1.08, 1.36, -0.04], panelMat);
+      panel.rotation.z = side * -0.025;
+      for (let i = -2; i <= 2; i++) {
+        box(rover, [0.69, 0.012, 0.012], [side * 1.08, 1.395, -0.04 + i * 0.19], trimMat);
+      }
+      for (let i = -1; i <= 1; i++) {
+        box(rover, [0.012, 0.012, 1.04], [side * (1.08 + i * 0.2), 1.395, -0.04], trimMat);
+      }
+    }
+
+    // 备用模型的六个带轮毂车轮。
+    this.roverWheels = [];
+    for (const side of [-1, 1]) {
+      for (const z of [-0.73, 0, 0.73]) {
+        beam(rover, [side * 0.58, 0.82, z * 0.76], [side * 0.82, 0.48, z], 0.055, trimMat);
+        beam(rover, [side * 0.62, 0.72, z * 0.82], [side * 0.82, 0.40, z], 0.035, goldMat);
+        const wheel = new THREE.Group();
+        wheel.position.set(side * 0.83, 0.43, z);
+        wheel.rotation.z = Math.PI / 2;
+        const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.23, 24), darkMat);
+        wheel.add(tire);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.245, 16), trimMat);
+        wheel.add(hub);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.255, 12), goldMat);
+        wheel.add(cap);
+        rover.add(wheel);
+        this.roverWheels.push(wheel);
+      }
+    }
+
+    // 备用模型的相机桅杆、双目导航头和天线。
+    cylinder(rover, 0.055, 0.07, 0.64, 10, [0, 1.82, -0.55], trimMat);
+    box(rover, [0.46, 0.22, 0.26], [0, 2.20, -0.55], bodyMat);
+    box(rover, [0.12, 0.11, 0.05], [-0.13, 2.20, -0.40], lensMat);
+    box(rover, [0.12, 0.11, 0.05], [0.13, 2.20, -0.40], lensMat);
+    cylinder(rover, 0.04, 0.11, 0.06, 20, [0.82, 1.67, -0.56], bodyMat, [Math.PI / 2, 0, 0]);
+    cylinder(rover, 0.01, 0.025, 0.66, 8, [-0.68, 1.80, -0.62], trimMat);
+    for (const side of [-1, 1]) {
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), lensMat);
+      lamp.position.set(side * 0.49, 1.04, 0.69);
+      rover.add(lamp);
+      box(rover, [0.15, 0.07, 0.06], [side * 0.49, 0.92, 0.77], goldMat);
+    }
+
+    this.rover = rover;
+    this.scene.add(rover);
+    rover.visible = false;
+    this.rover.position.set(this.roverX, this._terrainHeight(this.roverX, this.roverZ), this.roverZ);
+
+    // 柔和的“扬尘”粒子：在真空天体上保留更短、更淡的颗粒轨迹。
+    const dustCount = 30;
+    this.dustParticles = Array.from({ length: dustCount }, () => ({
+      position: new THREE.Vector3(0, -100, 0), velocity: new THREE.Vector3(), age: 9, life: 1.4,
+    }));
+    const dustGeometry = new THREE.BufferGeometry();
+    dustGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(dustCount * 3), 3));
+    dustGeometry.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(dustCount), 1));
+    const dustColor = new THREE.Color(this.cfg.palette?.[1] ?? '#b8a58d');
+    this.dustMaterial = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { uColor: { value: dustColor }, uVacuum: { value: (this.cfg.stars ?? 0) > 0.4 ? 0.35 : 1 } },
+      vertexShader: `
+        attribute float aAlpha;
+        varying float vAlpha;
+        void main() {
+          vAlpha = aAlpha;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = clamp(175.0 / max(1.0, -mv.z), 3.0, 24.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uVacuum;
+        varying float vAlpha;
+        void main() {
+          float r = length(gl_PointCoord - 0.5);
+          float soft = 1.0 - smoothstep(0.18, 0.5, r);
+          gl_FragColor = vec4(uColor, soft * vAlpha * uVacuum * 0.7);
+        }
+      `,
+    });
+    this.dust = new THREE.Points(dustGeometry, this.dustMaterial);
+    this.dust.frustumCulled = false;
+    this.dust.renderOrder = 6;
+    this.scene.add(this.dust);
+    this.dustSpawnClock = 0;
+    this.dustCursor = 0;
+    this.dustGeometry = dustGeometry;
+    this._loadDetailedRover();
+  }
+
+  async _loadDetailedRover() {
+    try {
+      const template = await loadPerseveranceTemplate();
+      // SkinnedMesh.clone() keeps the old skeleton bone references; the NASA
+      // armature then stretches across the scene. Remap bones to this instance.
+      const model = cloneSkeleton(template);
+      const bounds = new THREE.Box3().setFromObject(model);
+      const size = bounds.getSize(new THREE.Vector3());
+      const span = Math.max(size.x, size.z);
+      if (!Number.isFinite(span) || span < 0.001) throw new Error('NASA rover model has no measurable geometry');
+
+      // NASA GLB is authored at model scale. Fit its real proportions into the meter-based local terrain.
+      model.scale.setScalar(3.05 / span);
+      const scaledBounds = new THREE.Box3().setFromObject(model);
+      const center = scaledBounds.getCenter(new THREE.Vector3());
+      model.position.set(-center.x, -scaledBounds.min.y, -center.z);
+      const wheelRig = buildPerseveranceWheelRig(model);
+
+      model.traverse((node) => {
+        if (node.isMesh) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+        }
+      });
+
+      // Remove the startup fallback once the textured, detailed NASA model is ready.
+      const fallbackParts = [...this.rover.children];
+      this.rover.clear();
+      for (const part of fallbackParts) {
+        part.traverse((node) => {
+          if (node.isMesh) {
+            node.geometry?.dispose();
+            if (Array.isArray(node.material)) node.material.forEach((material) => material.dispose());
+            else node.material?.dispose();
+          }
+        });
+      }
+      this.rover.add(model);
+      this.roverModel = model;
+      this.roverWheels = wheelRig.pivots;
+      this.roverWheelRadius = wheelRig.radius;
+      this.roverReady = true;
+      this.rover.visible = true;
+    } catch (error) {
+      this.roverReady = true;
+      this.rover.visible = true;
+      console.warn('[rover] NASA Perseverance model failed to load; keeping the local fallback model.', error);
+    }
+  }
+
+  setRoverMode(enabled) {
+    if (enabled && !this.roverReady) return false;
+    this.roverDriving = !!enabled;
+    this.roverInput.forward = 0;
+    this.roverInput.turn = 0;
+    this.roverCruise = false;
+    if (this.roverDriving) {
+      // 当前观察方向成为车头方向；后续看镜头和转车方向可以独立控制。
+      this.roverHeading += this.yaw;
+      this.yaw = this.targetYaw = 0;
+      this.pitch = this.targetPitch = 0;
+    }
+    return this.roverDriving;
+  }
+
+  setRoverInput(forward = 0, turn = 0) {
+    this.roverInput.forward = Math.max(-1, Math.min(1, forward));
+    this.roverInput.turn = Math.max(-1, Math.min(1, turn));
+  }
+
+  getRoverTelemetry() {
+    return {
+      driving: this.roverDriving,
+      cruising: this.roverCruise,
+      ready: this.roverReady,
+      model: !!this.roverModel,
+      speed: this.roverSpeed,
+      distance: this.roverDistance,
+      heading: this.roverHeading,
+    };
+  }
 
   /**
    * 用一张真实拍摄的等距圆柱 360° 全景代替程序化地形。
@@ -1865,8 +2286,34 @@ export class GroundScene {
   }
 
   _updateCamera() {
-    this.camera.rotation.set(this.pitch - 0.035, Math.PI + this.yaw, 0);
-    this.camera.position.y = (this.cfg.eye ?? 1.7) + (this.cameraBaseHeight ?? 0);
+    const walkX = 0;
+    const walkZ = 0;
+    const walkY = (this.cfg.eye ?? 1.7) + (this.cameraBaseHeight ?? 0);
+    const forwardX = Math.sin(this.roverHeading);
+    const forwardZ = Math.cos(this.roverHeading);
+    // A mild left offset exposes the six-wheel profile and keeps the rover
+    // clear of the fixed telemetry panel on the right.
+    const sideX = Math.cos(this.roverHeading);
+    const sideZ = -Math.sin(this.roverHeading);
+    const mobileChase = window.innerWidth <= 640;
+    const chaseDistance = mobileChase ? 7.0 : 5.6;
+    const chaseSide = mobileChase ? 0.9 : 1.15;
+    const chaseX = this.roverX - forwardX * chaseDistance - sideX * chaseSide;
+    const chaseZ = this.roverZ - forwardZ * chaseDistance - sideZ * chaseSide;
+    const mix = this.roverCameraMix;
+    const chaseY = mix > 0.001 ? this._terrainHeight(chaseX, chaseZ) + 2.9 : walkY;
+
+    this.camera.position.set(
+      THREE.MathUtils.lerp(walkX, chaseX, mix),
+      THREE.MathUtils.lerp(walkY, chaseY, mix),
+      THREE.MathUtils.lerp(walkZ, chaseZ, mix)
+    );
+    const walkYaw = Math.PI + this.yaw;
+    const chaseYaw = Math.PI + this.roverHeading + this.yaw + (mobileChase ? 0.13 : 0.12);
+    const cameraYaw = walkYaw + Math.atan2(Math.sin(chaseYaw - walkYaw), Math.cos(chaseYaw - walkYaw)) * mix;
+    const walkPitch = this.pitch - 0.035;
+    const chasePitch = this.pitch - 0.26;
+    this.camera.rotation.set(THREE.MathUtils.lerp(walkPitch, chasePitch, mix), cameraYaw, 0);
   }
 
   update(dt) {
@@ -1875,6 +2322,58 @@ export class GroundScene {
     const k = 1 - Math.exp(-dt * 3);
     this.yaw += (this.targetYaw - this.yaw) * k;
     this.pitch += (this.targetPitch - this.pitch) * k;
+
+    const cameraTarget = this.roverDriving ? 1 : 0;
+    this.roverCameraMix += (cameraTarget - this.roverCameraMix) * (1 - Math.exp(-dt * 2.4));
+    const forward = this.roverInput.forward || (this.roverDriving && this.roverCruise ? 0.55 : 0);
+    const turn = this.roverInput.turn;
+    this.roverSpeed = this.roverDriving ? forward * 2.7 : 0;
+    if (this.roverDriving) {
+      this.roverHeading += turn * dt * 0.82;
+      const travel = this.roverSpeed * dt;
+      this.roverX += Math.sin(this.roverHeading) * travel;
+      this.roverZ += Math.cos(this.roverHeading) * travel;
+      this.roverDistance += Math.abs(travel);
+      this.rover.position.set(this.roverX, this._terrainHeight(this.roverX, this.roverZ), this.roverZ);
+      this.rover.rotation.y = this.roverHeading;
+      this.roverWheelAngle -= travel / this.roverWheelRadius;
+      for (const wheel of this.roverWheels) wheel.rotation.x = this.roverWheelAngle;
+    }
+    this.rover.position.y = this._terrainHeight(this.roverX, this.roverZ);
+
+    // 车轮卷起的细尘在大气星体上散开，在无大气天体上迅速坠回地面。
+    this.dustSpawnClock += dt;
+    if (Math.abs(this.roverSpeed) > 0.16) {
+      while (this.dustSpawnClock > 0.055) {
+        this.dustSpawnClock -= 0.055;
+        const p = this.dustParticles[this.dustCursor++ % this.dustParticles.length];
+        const rearX = -Math.sin(this.roverHeading);
+        const rearZ = -Math.cos(this.roverHeading);
+        const side = Math.random() < 0.5 ? -1 : 1;
+        p.position.set(
+          this.roverX + rearX * 0.86 + Math.cos(this.roverHeading) * side * 0.84 + (Math.random() - 0.5) * 0.24,
+          this._terrainHeight(this.roverX, this.roverZ) + 0.22 + Math.random() * 0.12,
+          this.roverZ + rearZ * 0.86 - Math.sin(this.roverHeading) * side * 0.84 + (Math.random() - 0.5) * 0.24
+        );
+        p.velocity.set(rearX * (0.7 + Math.random() * 0.6), 0.18 + Math.random() * 0.28, rearZ * (0.7 + Math.random() * 0.6));
+        p.age = 0;
+        p.life = 0.7 + Math.random() * 0.8;
+      }
+    }
+    const positionAttribute = this.dustGeometry.getAttribute('position');
+    const alphaAttribute = this.dustGeometry.getAttribute('aAlpha');
+    this.dustParticles.forEach((p, i) => {
+      p.age += dt;
+      if (p.age < p.life) {
+        p.position.addScaledVector(p.velocity, dt);
+        p.velocity.multiplyScalar(Math.exp(-dt * 0.7));
+      }
+      positionAttribute.setXYZ(i, p.position.x, p.position.y, p.position.z);
+      alphaAttribute.setX(i, p.age < p.life ? Math.pow(1 - p.age / p.life, 1.7) : 0);
+    });
+    positionAttribute.needsUpdate = true;
+    alphaAttribute.needsUpdate = true;
+
     this._updateCamera();
     if (this.sky) this.sky.position.copy(this.camera.position);
     if (this.ground?.material?.uniforms?.uTime) this.ground.material.uniforms.uTime.value = this.t;

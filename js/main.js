@@ -37,12 +37,25 @@ const els = {
   titleName: $('viewName'),
   titleEn: $('viewEn'),
   titleblock: $('titleblock'),
+  planetDock: $('planetDock'),
+  planetDockItems: $('planetDockItems'),
+  planetProgress: $('planetProgress'),
+  mapBackBtn: $('mapBackBtn'),
   hintbar: $('hintbar'),
   hint: $('hint'),
   specBadge: $('specBadge'),
   terrainBadge: $('terrainBadge'),
   terrainBadgeTitle: $('terrainBadgeTitle'),
   terrainBadgeNote: $('terrainBadgeNote'),
+  roverHud: $('roverHud'),
+  roverBrandLabel: $('roverBrandLabel'),
+  roverModeBtn: $('roverModeBtn'),
+  roverOnline: $('roverOnline'),
+  roverSpeed: $('roverSpeed'),
+  roverDistance: $('roverDistance'),
+  roverHeading: $('roverHeading'),
+  roverCompass: $('roverCompass'),
+  roverCruiseBtn: $('roverCruiseBtn'),
   panel: $('panel'),
   cam: $('cam'),
   skel: $('skel'),
@@ -153,6 +166,32 @@ const els = {
   timeDate: $('timeDate'),
   shareBtn: $('shareBtn'),
   posterBtn: $('posterBtn'),
+  journalLauncher: $('journalLauncher'),
+  journalLauncherCount: $('journalLauncherCount'),
+  journalIntroBtn: $('journalIntroBtn'),
+  journalShade: $('journalShade'),
+  journalPanel: $('journalPanel'),
+  journalClose: $('journalClose'),
+  journalStats: $('journalStats'),
+  journalSection: $('journalSection'),
+  journalTabs: document.querySelectorAll('.journal-tab'),
+  journalCopyBtn: $('journalCopyBtn'),
+  journalExportBtn: $('journalExportBtn'),
+  saveNoteBtn: $('saveNoteBtn'),
+  flightHud: $('flightHud'),
+  flightRouteName: $('flightRouteName'),
+  flightPosition: $('flightPosition'),
+  flightStopTitle: $('flightStopTitle'),
+  flightQuestion: $('flightQuestion'),
+  flightProgress: $('flightProgress'),
+  flightPrev: $('flightPrev'),
+  flightNext: $('flightNext'),
+  flightExit: $('flightExit'),
+  flightObserveBtn: $('flightObserveBtn'),
+  flightObservationSaved: $('flightObservationSaved'),
+  flightObservationForm: $('flightObservationForm'),
+  flightObservationText: $('flightObservationText'),
+  flightObservationCancel: $('flightObservationCancel'),
 };
 
 /* ---------------- 全局错误可见化 ---------------- */
@@ -734,6 +773,663 @@ function buildCard(planet) {
   );
 }
 
+/* 本机探索记录：只保存已访问过的行星 id，不涉及摄像头或其他个人信息。 */
+const DISCOVERY_KEY = 'orbit-solar-map-discovered-v1';
+const PLANET_COLORS = {
+  mercury: '#c0b3a1', venus: '#e6c493', earth: '#71a8ff', mars: '#e98363',
+  jupiter: '#d9ad82', saturn: '#f0c987', uranus: '#82ddd8', neptune: '#7d9cff',
+};
+let discoveredPlanets = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem(DISCOVERY_KEY) || '[]');
+  if (Array.isArray(saved)) discoveredPlanets = new Set(saved.filter((id) => PLANET_LIST.some((p) => p.id === id)));
+} catch { /* 隐私模式或存储被关闭时照常运行，只是不保留进度 */ }
+
+/* 探索手账只保存地点与用户主动收藏的知识卡；不保存摄像头画面或手势数据。 */
+const FIELD_JOURNAL_KEY = 'orbit-field-journal-v1';
+let fieldJournal = { visits: [], saved: [], routes: [], observations: [], completedFlights: [] };
+try {
+  const stored = JSON.parse(localStorage.getItem(FIELD_JOURNAL_KEY) || '{}');
+  if (Array.isArray(stored.visits)) fieldJournal.visits = stored.visits.slice(-80);
+  if (Array.isArray(stored.saved)) fieldJournal.saved = stored.saved.slice(-120);
+  if (Array.isArray(stored.routes)) fieldJournal.routes = stored.routes.slice(-30);
+  if (Array.isArray(stored.observations)) fieldJournal.observations = stored.observations.slice(-160);
+  if (Array.isArray(stored.completedFlights)) fieldJournal.completedFlights = stored.completedFlights.slice(-50);
+} catch { /* localStorage 不可用时保留本次页面内的记录 */ }
+let journalTab = 'missions';
+let journalEntryMode = 'visits';
+let journalReturnFocus = null;
+let flightDraft = { name: '', stops: [] };
+let activeFlight = null;
+
+const FLIGHT_DESTINATIONS = [
+  { id: 'mercury-impact', body: '水星', title: '水星 · 撞击坑平原', layer: '地表', question: '密集的撞击坑保存了哪些关于太阳系早期的线索？', params: { planet: 'mercury', level: '2' } },
+  { id: 'venus-clouds', body: '金星', title: '金星 · 硫酸云顶', layer: '云顶', question: '如果云顶温度温和，为什么金星地表仍然酷热？', params: { planet: 'venus', level: '2' } },
+  { id: 'earth-coast', body: '地球', title: '地球 · 海岸线', layer: '海岸', question: '水、空气与地形留下了哪些相互作用的证据？', params: { planet: 'earth', level: '3' } },
+  { id: 'mars-dunes', body: '火星', title: '火星 · 沙丘勘察', layer: '地表', question: '沙丘的形状能告诉我们风从哪里来、如何移动吗？', params: { planet: 'mars', level: '2' } },
+  { id: 'jupiter-clouds', body: '木星', title: '木星 · 云带上空', layer: '云顶', question: '不同颜色的云带为什么会沿着木星赤道排列？', params: { planet: 'jupiter', level: '2' } },
+  { id: 'saturn-rings', body: '土星', title: '土星 · 光环观测', layer: '云顶', question: '光环极宽却很薄；从形状和亮度还能提出哪些猜想？', params: { planet: 'saturn', level: '2' } },
+  { id: 'europa-ice', body: '木卫二', title: '木卫二 · 冰壳世界', layer: '地表', question: '冰面裂纹与地形变化，可能暗示冰壳下面发生了什么？', params: { ground: 'europa' } },
+  { id: 'titan-lakes', body: '土卫六', title: '土卫六 · 甲烷海岸', layer: '地表', question: '这里的湖泊与地球水循环相似，液体却可能完全不同。', params: { moon: 'titan' } },
+];
+const FLIGHT_DESTINATION_MAP = new Map(FLIGHT_DESTINATIONS.map((item) => [item.id, item]));
+
+function persistJournal() {
+  try { localStorage.setItem(FIELD_JOURNAL_KEY, JSON.stringify(fieldJournal)); } catch { /* 当前会话仍可查看 */ }
+  renderJournal();
+}
+
+function placeInfo() {
+  const name = activePlanet?.name ?? '太阳系';
+  const layerNames = { top: '云顶', below: '云下', under: '云下', deep: '深处', ground: '地表' };
+  let title = '太阳系星图';
+  let key = 'solar-map';
+  let kind = 'map';
+  let layer = '星图';
+  if (viewMode === 'titan') {
+    title = '土卫六 · 地表'; key = 'titan:ground'; kind = 'ground'; layer = '地表';
+  } else if (viewMode === 'ground') {
+    const moon = groundPinned
+      ? PLANET_LIST.flatMap((planet) => planet.moons ?? []).find((item) => item.id === groundKey)
+      : null;
+    title = `${moon?.name ?? name} · 地表`;
+    key = `${groundKey}:ground`;
+    kind = 'ground'; layer = '地表';
+  } else if (viewMode === 'closeup' || viewMode === 'planet') {
+    title = `${name} · 近景`; key = `${activePlanet?.id ?? 'unknown'}:closeup`; layer = '近景';
+  } else if (viewMode !== 'space') {
+    const layerId = viewMode;
+    title = `${name} · ${layerNames[layerId] ?? '近景'}`;
+    key = `${activePlanet?.id ?? 'unknown'}:${layerId}`;
+    layer = layerNames[layerId] ?? '近景';
+  }
+  return { key, title, kind, layer, url: shareURL() };
+}
+
+function recordVisit() {
+  const place = placeInfo();
+  const existing = fieldJournal.visits.find((item) => item.key === place.key);
+  const stamp = new Date().toISOString();
+  if (existing) {
+    existing.lastVisited = stamp;
+    existing.count = (existing.count ?? 1) + 1;
+    existing.url = place.url;
+    existing.title = place.title;
+  } else {
+    fieldJournal.visits.push({ ...place, firstVisited: stamp, lastVisited: stamp, count: 1 });
+    fieldJournal.visits = fieldJournal.visits.slice(-80);
+  }
+  persistJournal();
+}
+
+function uniqueGroundCount() {
+  return new Set(fieldJournal.visits.filter((item) => item.kind === 'ground').map((item) => item.key)).size;
+}
+
+function updateJournalLauncher() {
+  if (!els.journalLauncherCount) return;
+  const total = Math.min(99, discoveredPlanets.size + fieldJournal.saved.length + uniqueGroundCount());
+  els.journalLauncherCount.textContent = String(total);
+  els.journalLauncher.setAttribute('aria-label', `探索中心，${total} 项进度与收藏`);
+}
+
+function node(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function localRoute(route) {
+  try {
+    const parsed = new URL(route || './', location.href);
+    return parsed.origin === location.origin ? `${parsed.pathname}${parsed.search}${parsed.hash}` : './';
+  } catch { return './'; }
+}
+
+function formatJournalDate(value) {
+  if (!value) return '刚刚';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '刚刚';
+  return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
+}
+
+function cleanFlightIds(ids) {
+  return [...new Set((ids ?? []).filter((id) => FLIGHT_DESTINATION_MAP.has(id)))].slice(0, 5);
+}
+
+function flightRouteUrl(ids, step = 0, name = '我的星际远征') {
+  const stops = cleanFlightIds(ids);
+  const destination = FLIGHT_DESTINATION_MAP.get(stops[Math.max(0, Math.min(stops.length - 1, step))]);
+  if (stops.length < 2 || !destination) return './';
+  const safeName = String(name || '好友的星际远征').trim().slice(0, 32) || '好友的星际远征';
+  const params = new URLSearchParams({ flight: stops.join(','), stop: String(Math.max(0, Math.min(stops.length - 1, step))), flightName: safeName, auto: 'mouse' });
+  for (const [key, value] of Object.entries(destination.params)) params.set(key, value);
+  return `${location.origin}${location.pathname}?${params.toString()}`;
+}
+
+function readFlightFromUrl(params) {
+  const ids = cleanFlightIds((params.get('flight') ?? '').split(','));
+  if (ids.length < 2) return null;
+  const step = Math.max(0, Math.min(ids.length - 1, Number.parseInt(params.get('stop') || '0', 10) || 0));
+  const destination = FLIGHT_DESTINATION_MAP.get(ids[step]);
+  if (!destination) return null;
+  for (const key of ['planet', 'level', 'ground', 'moon']) params.delete(key);
+  for (const [key, value] of Object.entries(destination.params)) params.set(key, value);
+  params.set('auto', 'mouse');
+  return { ids, step, name: (params.get('flightName') || '好友的星际远征').slice(0, 32), key: `${ids.join(',')}|${(params.get('flightName') || '').slice(0, 32)}` };
+}
+
+function observationForActiveStop() {
+  if (!activeFlight) return null;
+  const stopId = activeFlight.ids[activeFlight.step];
+  return fieldJournal.observations.find((item) => item.flightKey === activeFlight.key && item.stopId === stopId) ?? null;
+}
+
+function renderFlightHud() {
+  if (!els.flightHud) return;
+  if (!activeFlight) {
+    els.flightHud.hidden = true;
+    return;
+  }
+  const destination = FLIGHT_DESTINATION_MAP.get(activeFlight.ids[activeFlight.step]);
+  if (!destination) { els.flightHud.hidden = true; return; }
+  els.flightHud.hidden = false;
+  els.flightRouteName.textContent = activeFlight.name;
+  els.flightPosition.textContent = `第 ${activeFlight.step + 1} 站 / ${activeFlight.ids.length}`;
+  els.flightStopTitle.textContent = destination.title;
+  els.flightQuestion.textContent = `观察问题 · ${destination.question}`;
+  els.flightProgress.replaceChildren();
+  activeFlight.ids.forEach((id, index) => {
+    const stop = node('i', index < activeFlight.step ? 'is-past' : index === activeFlight.step ? 'is-current' : '', String(index + 1));
+    stop.title = FLIGHT_DESTINATION_MAP.get(id)?.title ?? id;
+    els.flightProgress.append(stop);
+  });
+  els.flightPrev.disabled = activeFlight.step === 0;
+  els.flightNext.textContent = activeFlight.step === activeFlight.ids.length - 1 ? '完成远征 ✓' : '下一站 →';
+  const observation = observationForActiveStop();
+  els.flightObservationSaved.hidden = !observation;
+  els.flightObservationSaved.textContent = observation ? `✓ 已记录：${observation.text}` : '';
+  els.flightObserveBtn.textContent = observation ? '✎ 修改我的观察' : '✎ 记录我的观察';
+  els.flightObservationForm.hidden = true;
+  els.flightObservationText.value = observation?.text ?? '';
+}
+
+function renderFlightDirector() {
+  const intro = node('div', 'flight-director-intro');
+  intro.append(node('span', 'flight-director-orbit', '⊙'), node('div', '', ''));
+  intro.lastChild.append(node('b', '', '把好奇心编成一趟远征'), node('p', '', '按顺序挑选 2–5 个世界。每一站都会给你一个科学问题，走完后还能导出自己的观察记录。'));
+  els.journalSection.append(intro);
+
+  const nameLabel = node('label', 'flight-name-label', '给这趟远征起个名字');
+  const nameInput = node('input', 'flight-name-input');
+  nameInput.id = 'flightDraftName'; nameInput.type = 'text'; nameInput.maxLength = 32;
+  nameInput.placeholder = '例如：寻找太阳系里的水'; nameInput.value = flightDraft.name;
+  nameLabel.htmlFor = nameInput.id;
+  els.journalSection.append(nameLabel, nameInput, node('h3', 'journal-section-title flight-select-title', '按点击顺序添加目的地 · 最多 5 站'));
+
+  const grid = node('div', 'flight-destination-grid');
+  FLIGHT_DESTINATIONS.forEach((destination) => {
+    const index = flightDraft.stops.indexOf(destination.id);
+    const button = node('button', `flight-destination${index >= 0 ? ' is-picked' : ''}`);
+    button.type = 'button'; button.dataset.flightDestination = destination.id;
+    button.disabled = index < 0 && flightDraft.stops.length >= 5;
+    const mark = node('span', 'flight-destination-order', index >= 0 ? String(index + 1).padStart(2, '0') : '＋');
+    const copy = node('span', 'flight-destination-copy');
+    copy.append(node('b', '', destination.title), node('small', '', `${destination.body} · ${destination.layer}`));
+    button.append(mark, copy);
+    grid.append(button);
+  });
+  els.journalSection.append(grid);
+
+  const selectedHeading = node('h3', 'journal-section-title flight-selected-heading', `你的航线 · ${flightDraft.stops.length} / 5 站`);
+  const list = node('ol', 'flight-selected-list');
+  flightDraft.stops.forEach((id, index) => {
+    const destination = FLIGHT_DESTINATION_MAP.get(id);
+    if (!destination) return;
+    const row = node('li', 'flight-selected-row');
+    row.append(node('span', 'flight-selected-number', String(index + 1).padStart(2, '0')), node('b', '', destination.title));
+    const controls = node('span', 'flight-order-controls');
+    for (const [dir, label] of [['up', '上移'], ['down', '下移'], ['remove', '移除']]) {
+      const button = node('button', '', dir === 'up' ? '↑' : dir === 'down' ? '↓' : '×');
+      button.type = 'button'; button.title = label; button.setAttribute('aria-label', `${label} ${destination.title}`);
+      button.dataset.flightMove = dir; button.dataset.flightStop = id;
+      button.disabled = (dir === 'up' && index === 0) || (dir === 'down' && index === flightDraft.stops.length - 1);
+      controls.append(button);
+    }
+    row.append(controls);
+    list.append(row);
+  });
+  if (!flightDraft.stops.length) list.append(node('li', 'flight-selected-empty', '先从上面的目的地中选两站，顺序就是你的航线顺序。'));
+  els.journalSection.append(selectedHeading, list);
+
+  const actions = node('div', 'flight-director-actions');
+  const start = node('a', 'flight-director-btn is-primary', '开始这趟远征 →');
+  start.href = flightRouteUrl(flightDraft.stops, 0, flightDraft.name);
+  start.setAttribute('aria-disabled', String(flightDraft.stops.length < 2));
+  if (flightDraft.stops.length < 2) start.addEventListener('click', (event) => { event.preventDefault(); toast('至少选两站，才能编成一趟远征', 1900); });
+  const save = node('button', 'flight-director-btn', '保存航线');
+  save.type = 'button'; save.dataset.flightAction = 'save'; save.disabled = flightDraft.stops.length < 2;
+  const share = node('button', 'flight-director-btn', '复制分享链接');
+  share.type = 'button'; share.dataset.flightAction = 'share'; share.disabled = flightDraft.stops.length < 2;
+  actions.append(start, save, share);
+  els.journalSection.append(actions);
+
+  els.journalSection.append(node('h3', 'journal-section-title saved-flight-heading', `已保存的远征 · ${fieldJournal.routes.length}`));
+  if (!fieldJournal.routes.length) {
+    const empty = node('p', 'saved-flight-empty', '保存后，这些路线会留在本机；分享链接会让对方从第一站开始执行。');
+    els.journalSection.append(empty);
+    return;
+  }
+  for (const route of [...fieldJournal.routes].reverse()) {
+    const item = node('article', 'saved-flight-card');
+    const details = node('div', 'saved-flight-copy');
+    details.append(node('b', '', route.name), node('span', '', `${route.stops.length} 站 · ${route.stops.map((id) => FLIGHT_DESTINATION_MAP.get(id)?.body ?? '').filter(Boolean).join(' → ')}`));
+    const links = node('div', 'saved-flight-actions');
+    const run = node('a', '', '出发'); run.href = flightRouteUrl(route.stops, 0, route.name);
+    const copy = node('button', '', '分享'); copy.type = 'button'; copy.dataset.flightAction = 'share-saved'; copy.dataset.flightRoute = route.id;
+    const remove = node('button', '', '删除'); remove.type = 'button'; remove.dataset.flightAction = 'delete'; remove.dataset.flightRoute = route.id;
+    links.append(run, copy, remove); item.append(details, links); els.journalSection.append(item);
+  }
+}
+
+function saveFlightDraft() {
+  if (flightDraft.stops.length < 2) {
+    toast('至少选两站，才能保存一条航线', 1900);
+    return;
+  }
+  const name = String(flightDraft.name || '').trim().slice(0, 32) || '无名远征';
+  fieldJournal.routes.push({
+    id: `route-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name,
+    stops: [...flightDraft.stops],
+    createdAt: new Date().toISOString(),
+  });
+  fieldJournal.routes = fieldJournal.routes.slice(-30);
+  persistJournal();
+  toast(`已保存「${name}」 · 可以随时重走或分享`, 2200);
+}
+
+function currentFlightObservationKey() {
+  if (!activeFlight) return '';
+  return `${activeFlight.key}|${activeFlight.ids[activeFlight.step]}`;
+}
+
+function moveFlightTo(step) {
+  if (!activeFlight || step < 0 || step >= activeFlight.ids.length) return;
+  location.assign(flightRouteUrl(activeFlight.ids, step, activeFlight.name));
+}
+
+function clearFlightFromAddress() {
+  const url = new URL(location.href);
+  for (const key of ['flight', 'stop', 'flightName']) url.searchParams.delete(key);
+  history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+function closeActiveFlight(completed = false) {
+  if (!activeFlight) return;
+  const flight = activeFlight;
+  if (completed) {
+    const observations = fieldJournal.observations.filter((item) => item.flightKey === flight.key).length;
+    fieldJournal.completedFlights.push({ name: flight.name, stops: flight.ids.length, observations, finishedAt: new Date().toISOString() });
+    fieldJournal.completedFlights = fieldJournal.completedFlights.slice(-50);
+    persistJournal();
+    toast(`远征完成 · ${flight.ids.length} 站，留下 ${observations} 条观察`, 2800);
+  }
+  activeFlight = null;
+  clearFlightFromAddress();
+  renderFlightHud();
+}
+
+function saveFlightObservation(event) {
+  event.preventDefault();
+  if (!activeFlight) return;
+  const text = els.flightObservationText.value.trim();
+  if (!text) { toast('写下至少一句观察，再保存', 1700); els.flightObservationText.focus(); return; }
+  const destination = FLIGHT_DESTINATION_MAP.get(activeFlight.ids[activeFlight.step]);
+  const key = currentFlightObservationKey();
+  const existing = fieldJournal.observations.find((item) => item.key === key);
+  const record = {
+    key,
+    flightKey: activeFlight.key,
+    flightName: activeFlight.name,
+    stopId: activeFlight.ids[activeFlight.step],
+    title: destination?.title ?? '远征观察',
+    question: destination?.question ?? '',
+    text,
+    url: flightRouteUrl(activeFlight.ids, activeFlight.step, activeFlight.name),
+    savedAt: new Date().toISOString(),
+  };
+  if (existing) Object.assign(existing, record);
+  else fieldJournal.observations.push(record);
+  fieldJournal.observations = fieldJournal.observations.slice(-160);
+  persistJournal();
+  renderFlightHud();
+  toast('观察已记录 · 它会出现在你的探索报告里', 2100);
+}
+
+function renderMissionTab() {
+  const missions = [
+    { no: '01', title: '太阳系初航', desc: '至少发现 3 颗不同的行星。', value: discoveredPlanets.size, goal: 3, route: './?planet=mars&auto=mouse', action: '从火星开启第一次近距离观测', hint: '适合第一次探索' },
+    { no: '02', title: '知识采样员', desc: '把 3 条知识卡收进自己的手账。', value: fieldJournal.saved.length, goal: 3, route: './?planet=saturn&level=2&auto=mouse', action: '去土星云顶找一条知识标注', hint: '知识标注和资料卡都能收藏' },
+    { no: '03', title: '地表勘察队', desc: '踏上 2 个不同的行星或卫星地表。', value: uniqueGroundCount(), goal: 2, route: './?ground=mars&auto=mouse', action: '先登陆火星地表', hint: '登陆后可以驾驶探测车' },
+  ];
+  const intro = node('div', 'journal-empty');
+  intro.append(node('i', '', '✦'), node('b', '', '给这次探索一个小目标'), node('p', '', '每完成一项，都会在本机留下进度。想随时继续，点下面的任务路线即可。'));
+  els.journalSection.append(intro, node('h3', 'journal-section-title', '推荐探索任务'));
+  for (const mission of missions) {
+    const done = mission.value >= mission.goal;
+    const card = node('article', `mission-progress-card${done ? ' is-done' : ''}`);
+    const number = node('span', 'mission-number', done ? '✓' : mission.no);
+    const main = node('div', 'mission-progress-main');
+    main.append(node('b', '', mission.title), node('p', '', mission.desc));
+    const meter = node('div', 'mission-meter');
+    const fill = node('i');
+    fill.style.width = `${Math.min(100, (mission.value / mission.goal) * 100)}%`;
+    meter.append(fill);
+    main.append(meter);
+    card.append(number, main, node('span', 'mission-progress-value', done ? '完成' : `${Math.min(mission.value, mission.goal)} / ${mission.goal}`));
+    els.journalSection.append(card);
+    const link = node('a', 'mission-start');
+    link.href = localRoute(mission.route);
+    link.append(node('b', '', done ? '再探索一次' : mission.action), node('span', '', done ? '重访 →' : mission.hint));
+    els.journalSection.append(link);
+  }
+}
+
+function renderJournalEntries() {
+  const innerTabs = node('div', 'journal-inner-tabs');
+  for (const [mode, label] of [['visits', '地点足迹'], ['saved', '知识收藏'], ['observations', '我的观察']]) {
+    const button = node('button', `journal-inner-tab${journalEntryMode === mode ? ' is-active' : ''}`, label);
+    button.type = 'button'; button.dataset.journalEntries = mode; button.setAttribute('aria-pressed', String(journalEntryMode === mode));
+    innerTabs.append(button);
+  }
+  els.journalSection.append(innerTabs);
+  const rows = journalEntryMode === 'visits'
+    ? [...fieldJournal.visits].sort((a, b) => String(b.lastVisited).localeCompare(String(a.lastVisited)))
+    : journalEntryMode === 'saved'
+      ? [...fieldJournal.saved].sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)))
+      : [...fieldJournal.observations].sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
+  if (!rows.length) {
+    const empty = node('div', 'journal-empty');
+    empty.append(node('i', '', journalEntryMode === 'visits' ? '◎' : '＋'),
+      node('b', '', journalEntryMode === 'visits' ? '你的第一段星际足迹还没留下' : '还没有收藏知识卡'),
+      node('p', '', journalEntryMode === 'visits'
+        ? '进入一颗行星或一处地表，这里就会保存它的入口，之后可以直接回来。'
+        : journalEntryMode === 'saved'
+          ? '探索时点开知识标注或资料卡，再按「收进探索手账」即可保存。'
+          : '在一趟远征中写下你的推理和现场证据，它们会保存在这里。'));
+    els.journalSection.append(empty);
+    return;
+  }
+  for (const item of rows) {
+    const saved = journalEntryMode === 'saved';
+    const observation = journalEntryMode === 'observations';
+    const article = node('article', 'journal-entry');
+    const head = node('div', 'journal-entry-head');
+    head.append(node('h3', '', item.title), node('time', '', formatJournalDate(saved || observation ? item.savedAt : item.lastVisited)));
+    article.append(head);
+    if (saved) {
+      const excerpt = [item.value, ...(item.detail ?? [])].filter(Boolean).slice(0, 2).join(' ');
+      if (excerpt) article.append(node('p', '', excerpt));
+      if (item.place) article.append(node('p', '', `发现于：${item.place}`));
+      if (item.source) article.append(node('p', '', `来源：${item.source}`));
+    } else if (observation) {
+      article.append(node('p', '', `远征：${item.flightName}`));
+      if (item.question) article.append(node('p', '', `问题：${item.question}`));
+      article.append(node('p', '', `我的观察：${item.text}`));
+    } else {
+      article.append(node('p', '', `${item.layer ?? '探索地点'} · 已到访 ${item.count ?? 1} 次`));
+    }
+    const link = node('a', 'journal-entry-link', saved || observation ? '重新打开这个地点 →' : '返回这个地点 →');
+    link.href = localRoute(item.url);
+    article.append(link);
+    els.journalSection.append(article);
+  }
+}
+
+function renderJournal() {
+  if (!els.journalSection) return;
+  updateJournalLauncher();
+  els.journalStats.replaceChildren();
+  for (const [value, label] of [
+    [discoveredPlanets.size, '颗行星已发现'],
+    [fieldJournal.saved.length, '条知识已收藏'],
+    [fieldJournal.completedFlights.length, '趟远征已完成'],
+  ]) {
+    const stat = node('div', 'journal-stat');
+    stat.append(node('b', '', String(value)), node('span', '', label));
+    els.journalStats.append(stat);
+  }
+  els.journalTabs.forEach((tab) => {
+    const active = tab.dataset.journalTab === journalTab;
+    tab.classList.toggle('is-active', active);
+    tab.setAttribute('aria-selected', String(active));
+  });
+  els.journalSection.replaceChildren();
+  if (journalTab === 'missions') renderMissionTab();
+  else if (journalTab === 'routes') renderFlightDirector();
+  else renderJournalEntries();
+}
+
+function openJournal() {
+  journalReturnFocus = document.activeElement;
+  renderJournal();
+  els.journalShade.hidden = false;
+  els.journalPanel.hidden = false;
+  els.journalShade.setAttribute('aria-hidden', 'false');
+  els.journalPanel.setAttribute('aria-hidden', 'false');
+  els.journalLauncher.setAttribute('aria-expanded', 'true');
+  document.body.classList.add('journal-open');
+  els.journalClose.focus({ preventScroll: true });
+}
+
+function closeJournal() {
+  els.journalShade.hidden = true;
+  els.journalPanel.hidden = true;
+  els.journalShade.setAttribute('aria-hidden', 'true');
+  els.journalPanel.setAttribute('aria-hidden', 'true');
+  els.journalLauncher.setAttribute('aria-expanded', 'false');
+  document.body.classList.remove('journal-open');
+  const panel = els.journalLauncher.closest('#panel');
+  const target = journalReturnFocus?.isConnected && (!panel || panel.classList.contains('show'))
+    ? journalReturnFocus
+    : els.journalIntroBtn;
+  target?.focus({ preventScroll: true });
+}
+
+function exportJournal() {
+  const lines = [
+    '# ORBIT · 我的太阳系探索报告',
+    '',
+    `导出日期：${new Date().toLocaleDateString('zh-CN')}`,
+    '',
+    '## 探索进度',
+    `- 已发现行星：${discoveredPlanets.size} / 8`,
+    `- 已登陆地表：${uniqueGroundCount()} 处`,
+    `- 收藏知识卡：${fieldJournal.saved.length} 条`,
+    `- 完成远征：${fieldJournal.completedFlights.length} 趟`,
+    '',
+    '## 地点足迹',
+  ];
+  if (fieldJournal.visits.length) {
+    for (const visit of fieldJournal.visits) lines.push(`- **${visit.title}**（${formatJournalDate(visit.lastVisited)}，到访 ${visit.count ?? 1} 次）`);
+  } else lines.push('- 还没有地点记录。');
+  lines.push('', '## 收藏的知识');
+  if (fieldJournal.saved.length) {
+    for (const fact of fieldJournal.saved) {
+      lines.push(`### ${fact.title}`, '', ...(fact.value ? [fact.value, ''] : []), ...(fact.detail ?? []), '', `发现于：${fact.place || '太阳系探索'}`, `来源：${fact.source || '场景知识卡'}`, '');
+    }
+  } else lines.push('- 还没有收藏知识卡。');
+  lines.push('', '## 星际远征观察');
+  if (fieldJournal.observations.length) {
+    for (const observation of fieldJournal.observations) {
+      lines.push(`### ${observation.title}`, '', `远征：${observation.flightName}`, `问题：${observation.question}`, '', observation.text, '');
+    }
+  } else lines.push('- 还没有远征观察记录。');
+  lines.push('', '## 我的航线');
+  if (fieldJournal.routes.length) {
+    for (const route of fieldJournal.routes) {
+      lines.push(`- **${route.name}**：${route.stops.map((id) => FLIGHT_DESTINATION_MAP.get(id)?.title ?? id).join(' → ')}`);
+    }
+  } else lines.push('- 还没有保存航线。');
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = `ORBIT-探索报告-${new Date().toISOString().slice(0, 10)}.md`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+  toast('探索报告已导出 · 可以保存或交给老师', 2400);
+}
+
+els.journalLauncher?.addEventListener('click', openJournal);
+els.journalIntroBtn?.addEventListener('click', openJournal);
+els.journalClose?.addEventListener('click', closeJournal);
+els.journalShade?.addEventListener('click', closeJournal);
+els.journalTabs.forEach((tab) => tab.addEventListener('click', () => {
+  journalTab = tab.dataset.journalTab;
+  renderJournal();
+}));
+els.journalSection?.addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-journal-entries]');
+  if (tab) {
+    journalEntryMode = tab.dataset.journalEntries;
+    renderJournal();
+    return;
+  }
+  const destination = event.target.closest('[data-flight-destination]');
+  if (destination) {
+    const id = destination.dataset.flightDestination;
+    const index = flightDraft.stops.indexOf(id);
+    if (index >= 0) flightDraft.stops.splice(index, 1);
+    else if (flightDraft.stops.length < 5) flightDraft.stops.push(id);
+    renderJournal();
+    return;
+  }
+  const move = event.target.closest('[data-flight-move]');
+  if (move) {
+    const from = flightDraft.stops.indexOf(move.dataset.flightStop);
+    const to = move.dataset.flightMove === 'up' ? from - 1 : move.dataset.flightMove === 'down' ? from + 1 : from;
+    if (move.dataset.flightMove === 'remove') flightDraft.stops.splice(from, 1);
+    else if (from >= 0 && to >= 0 && to < flightDraft.stops.length) [flightDraft.stops[from], flightDraft.stops[to]] = [flightDraft.stops[to], flightDraft.stops[from]];
+    renderJournal();
+    return;
+  }
+  const action = event.target.closest('[data-flight-action]');
+  if (!action) return;
+  const route = fieldJournal.routes.find((item) => item.id === action.dataset.flightRoute);
+  if (action.dataset.flightAction === 'save') saveFlightDraft();
+  else if (action.dataset.flightAction === 'share') {
+    copyText(flightRouteUrl(flightDraft.stops, 0, flightDraft.name)).then((copied) => toast(copied ? '远征航线已复制 · 发给朋友即可同行' : '复制失败 · 请检查浏览器权限', 2200));
+  } else if (action.dataset.flightAction === 'share-saved' && route) {
+    copyText(flightRouteUrl(route.stops, 0, route.name)).then((copied) => toast(copied ? `「${route.name}」分享链接已复制` : '复制失败 · 请检查浏览器权限', 2000));
+  } else if (action.dataset.flightAction === 'delete' && route && confirm(`删除已保存的航线「${route.name}」？`)) {
+    fieldJournal.routes = fieldJournal.routes.filter((item) => item.id !== route.id);
+    persistJournal();
+  }
+});
+els.journalSection?.addEventListener('input', (event) => {
+  if (event.target.id === 'flightDraftName') flightDraft.name = event.target.value.slice(0, 32);
+});
+els.journalCopyBtn?.addEventListener('click', async () => {
+  const copied = await copyText(shareURL());
+  toast(copied ? '当前探索地点链接已复制' : '复制失败 · 请检查浏览器权限', 2000);
+});
+els.journalExportBtn?.addEventListener('click', exportJournal);
+els.flightPrev?.addEventListener('click', () => activeFlight && moveFlightTo(activeFlight.step - 1));
+els.flightNext?.addEventListener('click', () => {
+  if (!activeFlight) return;
+  if (activeFlight.step === activeFlight.ids.length - 1) closeActiveFlight(true);
+  else moveFlightTo(activeFlight.step + 1);
+});
+els.flightExit?.addEventListener('click', () => closeActiveFlight(false));
+els.flightObserveBtn?.addEventListener('click', () => {
+  if (!activeFlight) return;
+  els.flightObservationForm.hidden = false;
+  els.flightObservationText.focus();
+});
+els.flightObservationCancel?.addEventListener('click', () => { els.flightObservationForm.hidden = true; });
+els.flightObservationForm?.addEventListener('submit', saveFlightObservation);
+updateJournalLauncher();
+
+const planetDockButtons = new Map();
+let highlightedDockPlanet = null;
+
+function highlightPlanetDock(id) {
+  if (id === highlightedDockPlanet) return;
+  if (highlightedDockPlanet) planetDockButtons.get(highlightedDockPlanet)?.classList.remove('is-hot');
+  highlightedDockPlanet = id;
+  if (id) planetDockButtons.get(id)?.classList.add('is-hot');
+}
+
+function updateDiscoveryUi() {
+  if (els.planetProgress) els.planetProgress.textContent = `已探索 ${discoveredPlanets.size} / ${PLANET_LIST.length}`;
+  for (const planet of PLANET_LIST) {
+    const button = planetDockButtons.get(planet.id);
+    if (!button) continue;
+    const visited = discoveredPlanets.has(planet.id);
+    button.classList.toggle('visited', visited);
+    button.setAttribute('aria-label', `${planet.name}${visited ? '，已探索' : ''}`);
+    const tick = button.querySelector('.planet-check');
+    if (tick) tick.textContent = visited ? '✓' : '';
+  }
+}
+
+function markDiscovered(id) {
+  if (!PLANET_LIST.some((planet) => planet.id === id) || discoveredPlanets.has(id)) return;
+  discoveredPlanets.add(id);
+  try { localStorage.setItem(DISCOVERY_KEY, JSON.stringify([...discoveredPlanets])); } catch { /* 本次会话仍有效 */ }
+  updateDiscoveryUi();
+  renderJournal();
+  if (discoveredPlanets.size === PLANET_LIST.length) toast('星图已点亮 · 八大行星探索完成', 2600);
+}
+
+function buildPlanetDock() {
+  if (!els.planetDockItems) return;
+  const frag = document.createDocumentFragment();
+  for (const planet of PLANET_LIST) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'planet-dock-item';
+    button.dataset.planet = planet.id;
+    button.style.setProperty('--planet-color', PLANET_COLORS[planet.id] ?? '#d9e4f7');
+    button.title = `${planet.name} · ${planet.en}`;
+
+    const dot = document.createElement('i');
+    dot.className = 'planet-dock-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const name = document.createElement('b');
+    name.textContent = planet.name;
+    const order = document.createElement('span');
+    order.className = 'planet-dock-order';
+    order.textContent = String(planet.order).padStart(2, '0');
+    const tick = document.createElement('span');
+    tick.className = 'planet-check';
+    tick.setAttribute('aria-hidden', 'true');
+    button.append(dot, name, order, tick);
+    button.addEventListener('click', () => {
+      if (scene.settledLevel !== 0 || scene.targetP !== 0 || viewMode !== 'space') {
+        toast('先返回太阳系星图，再选择目的地', 1800);
+        return;
+      }
+      overPlanet = true;
+      overPlanetId = planet.id;
+      overPlanetName = planet.name;
+      if (doSelect('mouse')) {
+        target.x = cur.x = 0.5;
+        target.y = cur.y = 0.5;
+      }
+    });
+    planetDockButtons.set(planet.id, button);
+    frag.append(button);
+  }
+  els.planetDockItems.replaceChildren(frag);
+  updateDiscoveryUi();
+}
+
+buildPlanetDock();
+
 /* 卡片只挂在「选中土星」这一级：选中 → 浮出，离开这一层 / 进卫星 → 收起。
    用 settledLevel 而不是 p，动画途中不会闪。 */
 let cardLevel = -2;
@@ -807,7 +1503,109 @@ function buildNotePanel() {
   }
   els.noteBody.replaceChildren(frag);
   els.noteSource.textContent = m.source ?? '数据：NASA NSSDCA 行星事实表 · 2025-03';
+  syncSaveNoteButton();
 }
+
+function noteSaveKey(mark = noteMark) {
+  if (!mark) return '';
+  const place = placeInfo();
+  return `${place.key}|${mark.label ?? '知识详情'}|${mark.value ?? ''}`;
+}
+
+function syncSaveNoteButton() {
+  if (!els.saveNoteBtn) return;
+  const exists = fieldJournal.saved.some((item) => item.key === noteSaveKey());
+  els.saveNoteBtn.disabled = exists;
+  els.saveNoteBtn.textContent = exists ? '✓ 已收进探索手账' : '＋ 收进探索手账';
+}
+
+function saveCurrentNote() {
+  if (!noteMark) return;
+  const place = placeInfo();
+  const key = noteSaveKey(noteMark);
+  if (fieldJournal.saved.some((item) => item.key === key)) {
+    syncSaveNoteButton();
+    return;
+  }
+  saveFactCard({
+    key,
+    title: noteMark.label ?? '知识详情',
+    value: noteMark.value ?? '',
+    detail: (noteMark.detail ?? []).filter(Boolean),
+    source: noteMark.source ?? '场景知识卡',
+    place: place.title,
+    url: place.url,
+    savedAt: new Date().toISOString(),
+  });
+  syncSaveNoteButton();
+}
+
+function saveFactCard(item) {
+  if (fieldJournal.saved.some((saved) => saved.key === item.key)) return false;
+  fieldJournal.saved.push(item);
+  fieldJournal.saved = fieldJournal.saved.slice(-120);
+  persistJournal();
+  toast('已收进探索手账 · 可以稍后回来复习', 2200);
+  return true;
+}
+
+function modalSaveKey(kind, title) {
+  const place = placeInfo();
+  return `${place.key}|${kind}|${title}`;
+}
+
+function setupModalSaveButton(kind, el) {
+  if (kind === 'note') return;
+  const inner = el?.querySelector('.cmp-inner');
+  if (!inner) return;
+  let button = inner.querySelector('[data-journal-modal-save]');
+  if (!button) {
+    button = node('button', 'journal-action-btn', '＋ 收进探索手账');
+    button.type = 'button';
+    button.dataset.journalModalSave = kind;
+    const hint = inner.querySelector('.cmp-hint');
+    if (hint) inner.insertBefore(button, hint);
+    else inner.append(button);
+  }
+  const title = inner.querySelector('.cmp-title')?.textContent?.trim() || '探索发现';
+  const key = modalSaveKey(kind, title);
+  const exists = fieldJournal.saved.some((item) => item.key === key);
+  button.disabled = exists;
+  button.textContent = exists ? '✓ 已收进探索手账' : '＋ 收进探索手账';
+}
+
+function saveModalCard(button) {
+  const kind = button?.dataset.journalModalSave;
+  const el = modalEl(kind);
+  const inner = el?.querySelector('.cmp-inner');
+  if (!kind || !inner) return;
+  const title = inner.querySelector('.cmp-title')?.textContent?.trim() || '探索发现';
+  const clone = inner.cloneNode(true);
+  clone.querySelector('.cmp-head')?.remove();
+  clone.querySelectorAll('.cmp-hint, button').forEach((item) => item.remove());
+  const detail = clone.textContent.replace(/\s+/g, ' ').trim().slice(0, 1400);
+  const place = placeInfo();
+  const saved = saveFactCard({
+    key: modalSaveKey(kind, title),
+    title,
+    value: '',
+    detail: detail ? [detail] : [],
+    source: 'ORBIT 场景资料卡',
+    place: place.title,
+    url: place.url,
+    savedAt: new Date().toISOString(),
+  });
+  if (saved) {
+    button.disabled = true;
+    button.textContent = '✓ 已收进探索手账';
+  }
+}
+
+els.saveNoteBtn?.addEventListener('click', saveCurrentNote);
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-journal-modal-save]');
+  if (button) saveModalCard(button);
+});
 
 function openNote(mark, context = {}) {
   noteMark = { ...context, ...mark };
@@ -829,6 +1627,7 @@ function openModal(kind) {
   else if (kind === 'size' || kind === 'density') prepareCompare(activePlanet || cardPlanet);
 
   const el = modalEl(kind);
+  setupModalSaveButton(kind, el);
   el.hidden = false;
   el.setAttribute('aria-hidden', 'false');
 
@@ -1514,6 +2313,7 @@ function applyView(next) {
   document.body.classList.toggle('titan', next === 'titan');
   document.body.classList.toggle('ground', next === 'ground');
   document.body.classList.toggle('deep', next === 'deep');
+  document.body.classList.toggle('rover-active', next === 'ground' && !!grounds.get(groundKey)?.roverDriving);
   scene.skipRender = next !== 'space';
 
   // "返回"按钮只给支线（土卫六 / 卫星地表）
@@ -1656,6 +2456,7 @@ function applyView(next) {
     }
   }
   pulseTitle();
+  if (next !== 'space') recordVisit();
 }
 
 /** 每一层的中文名（"往下"按钮和标题共用） */
@@ -1674,6 +2475,69 @@ function activeScene() {
   if (viewMode === 'titan') return titan;
   return null;
 }
+
+/* 探测车同时支持键盘、鼠标按住和移动端虚拟方向键。 */
+const roverHeldKeys = new Set();
+const roverHeldButtons = new Set();
+const roverDriveButtons = [...document.querySelectorAll('[data-rover-drive]')];
+const ROVER_KEY_ACTIONS = {
+  w: 'forward', W: 'forward', ArrowUp: 'forward',
+  s: 'backward', S: 'backward', ArrowDown: 'backward',
+  a: 'left', A: 'left', ArrowLeft: 'left',
+  d: 'right', D: 'right', ArrowRight: 'right',
+};
+
+function syncRoverDriveInput() {
+  const roverScene = viewMode === 'ground' ? activeScene() : null;
+  if (!roverScene?.roverDriving) return;
+  const actions = new Set([...roverHeldKeys, ...roverHeldButtons]);
+  const forward = (actions.has('forward') ? 1 : 0) - (actions.has('backward') ? 1 : 0);
+  const turn = (actions.has('right') ? 1 : 0) - (actions.has('left') ? 1 : 0);
+  roverScene.setRoverInput(forward, turn);
+}
+
+els.roverModeBtn?.addEventListener('click', () => {
+  const roverScene = viewMode === 'ground' ? activeScene() : null;
+  if (!roverScene) return;
+  const enabled = roverScene.setRoverMode(!roverScene.roverDriving);
+  roverHeldKeys.clear();
+  roverHeldButtons.clear();
+  document.body.classList.toggle('rover-active', enabled);
+  toast(enabled ? '探测车已部署 · WASD / 方向键驾驶' : '已切回徒步观察视角', 1800);
+});
+
+els.roverCruiseBtn?.addEventListener('click', () => {
+  const roverScene = viewMode === 'ground' ? activeScene() : null;
+  if (!roverScene?.roverDriving) {
+    toast('先启动车辆，再开始自动巡航', 1500);
+    return;
+  }
+  roverScene.roverCruise = !roverScene.roverCruise;
+});
+
+roverDriveButtons.forEach((button) => {
+  const action = button.dataset.roverDrive;
+  const release = () => {
+    roverHeldButtons.delete(action);
+    syncRoverDriveInput();
+  };
+  button.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    roverHeldButtons.add(action);
+    button.setPointerCapture?.(event.pointerId);
+    syncRoverDriveInput();
+  });
+  button.addEventListener('pointerup', release);
+  button.addEventListener('pointercancel', release);
+  button.addEventListener('lostpointercapture', release);
+});
+
+window.addEventListener('keyup', (event) => {
+  const action = ROVER_KEY_ACTIONS[event.key];
+  if (!action) return;
+  roverHeldKeys.delete(action);
+  syncRoverDriveInput();
+});
 
 /* ---------------- 卫星入口 + 资料卡 ---------------- */
 
@@ -2017,7 +2881,8 @@ function updateMarks(sceneRef) {  for (const el of els.marks.children) {
     }
     el.classList.remove('hide');
     if (el.tagName === 'BUTTON') el.disabled = false;
-    el.classList.toggle('flip', p.x > view.w - 360); // 卡片加宽后，翻到左侧的提前量也要跟着加
+    const flipMargin = window.innerWidth <= 640 ? 220 : 360;
+    el.classList.toggle('flip', p.x > view.w - flipMargin); // 移动端卡片更窄，按实际宽度提前翻边
     el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
   }
 }
@@ -2077,6 +2942,7 @@ function doSelect(source) {
     activePlanet = p;
     buildCard(p);
     buildSkyMoons(p);
+    markDiscovered(p.id);
     if (viewMode !== 'space') applyView('space');
   }
   // 现在就排队合成那颗星的贴图：推进动画有 0.9 秒，等切过去时 1024 版基本已经好了
@@ -2451,16 +3317,17 @@ function handleSceneClick(x, y, button, targetEl) {
   if (mode === 'hand') return;
   // 合成事件（测试脚本）可能没有 Element 目标，退回 body，别让 closest 抛错
   const hitEl = targetEl instanceof Element ? targetEl : document.body;
-  if (hitEl.closest('button')) return;
+  // 导航与可展开控件也要排除：新加的探索路线是链接，不能同时点到背景 3D 场景。
+  if (hitEl.closest('button, a, summary, input, select, textarea, [contenteditable="true"]')) return;
   // 面板里的点击（画质一行、按钮）不触发场景动作
-  if (hitEl.closest('#panel')) return;
+  if (hitEl.closest('#panel, #journalPanel, #journalShade, #flightHud')) return;
   // 资料卡上的点击不触发层级跳转
   if (hitEl.closest('#dossier')) return;
   // 知识点浮层是模态的：点在它上面（背板）只负责关闭，别同时退回上一层
   if (hitEl.closest('#compare, #density, #air, #ring, #inside, #wind, #orbit, #note, #moonCard')) return;
   if (hitEl.closest('.sky-moon')) return;
   // 时间轴 / 分享按钮所在的浮条
-  if (hitEl.closest('#timeBar')) return;
+  if (hitEl.closest('#timeBar, #roverHud')) return;
 
   // 土卫六地表 / 水星近景：任意点击 = 返回
   if (viewMode === 'titan') {
@@ -2540,42 +3407,153 @@ function handleSceneClick(x, y, button, targetEl) {
   if (done) cmdLockUntil = now + 500;
 }
 
-/* 触屏：拖动 = 环视，轻点 = 点击。用一个很小的位移/时长阈值区分两者 */
+/* 太阳系地图支持拖动环视与滚轮缩放；轻点/单击仍负责选中行星。 */
 let touchStart = null;
+let spaceDrag = null;
+const touchPoints = new Map();
+let pinchDistance = 0;
+
+function isSceneControl(targetEl) {
+  return targetEl instanceof Element && !!targetEl.closest(
+    '#intro, #panel, #journalPanel, #journalShade, #flightHud, #planetDock, #mapBackBtn, #roverHud, #timeBar, #scaleSwitch, #card, #dossier, #compare, #density, #air, #ring, #inside, #wind, #orbit, #note, #moonCard, .sky-moon'
+  );
+}
+
+function orbitByDrag(dx, dy) {
+  scene.orbitAutoFraming = false;
+  scene.orbitAngle -= dx * 0.0042;
+  scene.orbitHeight = Math.max(4.2, Math.min(15.5, scene.orbitHeight + dy * 0.018));
+  scene._applyOrbitCamera();
+}
+
+function zoomOrbit(multiplier) {
+  scene.orbitAutoFraming = false;
+  const old = scene.orbitRadius;
+  const max = Math.max(34, scene.defaultOrbitRadius * 1.55);
+  scene.orbitRadius = Math.max(12, Math.min(max, old * multiplier));
+  const ratio = scene.orbitRadius / old;
+  scene.orbitHeight = Math.max(4.2, Math.min(15.5, scene.orbitHeight * ratio));
+  scene._applyOrbitCamera();
+}
+
+function resetOrbitCamera() {
+  scene.orbitAngle = 0;
+  scene.orbitAutoFraming = true;
+  scene.orbitRadius = scene.defaultOrbitRadius;
+  scene.orbitHeight = scene.defaultOrbitHeight;
+  scene._applyOrbitCamera();
+  toast('星图视角已复位', 1200);
+}
 
 window.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'touch') {
-    touchStart = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
+    const canOrbit = mode !== 'hand' && viewMode === 'space' && scene.settledLevel === 0 && !isSceneControl(e.target);
+    touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY, canOrbit });
+    if (touchPoints.size > 1) {
+      const points = [...touchPoints.values()];
+      if (points.length === 2 && points.every((point) => point.canOrbit)) {
+        pinchDistance = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+      } else pinchDistance = 0;
+      touchStart = null;
+      return;
+    }
+    touchStart = {
+      pointerId: e.pointerId,
+      x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY,
+      t: performance.now(), moved: 0, canOrbit,
+    };
+    return;
+  }
+  if (e.button === 0 && mode !== 'hand' && viewMode === 'space' && scene.settledLevel === 0 && !isSceneControl(e.target)) {
+    spaceDrag = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: 0, t: performance.now() };
     return;
   }
   handleSceneClick(e.clientX, e.clientY, e.button, e.target);
 });
 
 window.addEventListener('pointermove', (e) => {
-  if (e.pointerType !== 'touch' || mode === 'hand') return;
-  target.x = e.clientX / view.w;
-  target.y = e.clientY / view.h;
-  if (touchStart) {
-    touchStart.moved = Math.max(
-      touchStart.moved,
-      Math.hypot(e.clientX - touchStart.x, e.clientY - touchStart.y)
-    );
+  if (e.pointerType === 'touch') {
+    if (mode === 'hand') return;
+    const point = touchPoints.get(e.pointerId);
+    if (point) { point.x = e.clientX; point.y = e.clientY; }
+    if (touchPoints.size === 2 && pinchDistance > 0) {
+      const points = [...touchPoints.values()];
+      const nextDistance = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y);
+      if (nextDistance > 1) zoomOrbit(pinchDistance / nextDistance);
+      pinchDistance = nextDistance;
+      return;
+    }
+    if (touchStart) {
+      const dx = e.clientX - touchStart.lastX;
+      const dy = e.clientY - touchStart.lastY;
+      touchStart.moved = Math.max(touchStart.moved, Math.hypot(e.clientX - touchStart.x, e.clientY - touchStart.y));
+      if (touchStart.canOrbit && touchStart.moved > 5) orbitByDrag(dx, dy);
+      else if (!touchStart.canOrbit) {
+        target.x = e.clientX / view.w;
+        target.y = e.clientY / view.h;
+      }
+      touchStart.lastX = e.clientX;
+      touchStart.lastY = e.clientY;
+    }
+    return;
+  }
+  if (e.pointerType === 'mouse' && spaceDrag) {
+    const dx = e.clientX - spaceDrag.lastX;
+    const dy = e.clientY - spaceDrag.lastY;
+    spaceDrag.moved = Math.max(spaceDrag.moved, Math.hypot(e.clientX - spaceDrag.x, e.clientY - spaceDrag.y));
+    if (spaceDrag.moved > 5) orbitByDrag(dx, dy);
+    spaceDrag.lastX = e.clientX;
+    spaceDrag.lastY = e.clientY;
   }
 });
 
 window.addEventListener('pointerup', (e) => {
-  if (e.pointerType !== 'touch' || !touchStart) return;
-  const tap = touchStart.moved < 14 && performance.now() - touchStart.t < 500;
-  touchStart = null;
-  if (tap) handleSceneClick(e.clientX, e.clientY, 0, e.target);
+  if (e.pointerType === 'touch') {
+    touchPoints.delete(e.pointerId);
+    if (!touchStart || touchStart.pointerId !== e.pointerId) {
+      if (touchPoints.size < 2) pinchDistance = 0;
+      return;
+    }
+    const tap = touchStart.moved < 14 && performance.now() - touchStart.t < 500;
+    touchStart = null;
+    pinchDistance = 0;
+    if (tap) handleSceneClick(e.clientX, e.clientY, 0, e.target);
+    return;
+  }
+  if (e.pointerType === 'mouse' && spaceDrag) {
+    const drag = spaceDrag;
+    spaceDrag = null;
+    const click = drag.moved < 7 && performance.now() - drag.t < 650;
+    if (click) handleSceneClick(e.clientX, e.clientY, 0, e.target);
+  }
 });
+
+window.addEventListener('pointercancel', () => { touchStart = null; spaceDrag = null; pinchDistance = 0; touchPoints.clear(); });
+
+window.addEventListener('wheel', (e) => {
+  if (viewMode !== 'space' || scene.settledLevel !== 0 || isSceneControl(e.target)) return;
+  e.preventDefault();
+  zoomOrbit(Math.exp(Math.max(-0.35, Math.min(0.35, e.deltaY * 0.001))));
+}, { passive: false });
 
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !els.journalPanel.hidden) {
+    e.preventDefault();
+    closeJournal();
+    return;
+  }
+  const roverAction = ROVER_KEY_ACTIONS[e.key];
+  if (viewMode === 'ground' && activeScene()?.roverDriving && roverAction) {
+    e.preventDefault();
+    roverHeldKeys.add(roverAction);
+    syncRoverDriveInput();
+    return;
+  }
   // 焦点在按钮上（例如「对比地球」）时，Enter / 空格交给按钮自己处理，
   // 否则会同时触发下面的场景动作，点一下等于干了两件事
-  if (e.key !== 'Escape' && e.target?.closest?.('button')) return;
+  if (e.key !== 'Escape' && e.target?.closest?.('button, a, summary, input, select, textarea, [contenteditable="true"]')) return;
 
   const step = 0.02;
   if (e.key === 'ArrowLeft') target.x -= step;
@@ -2604,6 +3582,28 @@ window.addEventListener('keydown', (e) => {
     else doBack();
   } else if (e.key === 'q' || e.key === 'Q') {
     quality.cycle();
+    return;
+  } else if (e.key === 'Home') {
+    e.preventDefault();
+    scene.goTo(0);
+    return;
+  } else if ((e.key === '+' || e.key === '=') && scene.settledLevel === 0) {
+    zoomOrbit(0.9);
+    return;
+  } else if (e.key === '-' && scene.settledLevel === 0) {
+    zoomOrbit(1.1);
+    return;
+  } else if ((e.key === 'r' || e.key === 'R') && scene.settledLevel === 0) {
+    resetOrbitCamera();
+    return;
+  } else if (/^[1-8]$/.test(e.key) && scene.settledLevel === 0 && !els.planetDock.hidden) {
+    const planet = PLANET_LIST[Number(e.key) - 1];
+    if (planet) {
+      overPlanet = true;
+      overPlanetId = planet.id;
+      overPlanetName = planet.name;
+      doSelect('mouse');
+    }
     return;
   } else return;
   target.x = Math.min(1, Math.max(0, target.x));
@@ -2822,7 +3822,7 @@ els.startCam.addEventListener('click', async () => {
 els.startMouse.addEventListener('click', () => {
   els.intro.classList.add('gone');
   setMode('mouse');
-  toast('鼠标：点选行星 → 再点放大 → 右键退回', 3000);
+  toast('拖动环视 · 滚轮缩放 · 点选行星深入 · 右键退回', 3000);
 });
 
 els.modeBtn.addEventListener('click', async () => {
@@ -2846,6 +3846,11 @@ els.backBtn.addEventListener('click', (e) => {
   } else {
     switchView('top');
   }
+});
+
+els.mapBackBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  scene.goTo(0);
 });
 
 els.moonCardBtn?.addEventListener('click', (e) => {
@@ -2973,12 +3978,46 @@ function tick(now) {
   overPlanet = !!probe.hit && scene.settledLevel === 0;
   overPlanetId = overPlanet ? probe.id : null;
   overPlanetName = overPlanetId ? (getPlanet(overPlanetId)?.name ?? null) : null;
+  highlightPlanetDock(overPlanet ? overPlanetId : null);
   const overCloseupTarget =
     (viewMode === 'closeup' && surface.hitTest(px, py).hit) ||
     (viewMode === 'planet' && !!closeupScene && closeupScene.hitTest(px, py).hit);
 
   const lv = scene.settledLevel;
   syncCard(lv);
+
+  const hidePlanetDock = !started || mode === 'hand' || viewMode !== 'space' || lv !== 0 || scene.targetP !== 0;
+  if (els.planetDock && els.planetDock.hidden !== hidePlanetDock) els.planetDock.hidden = hidePlanetDock;
+  const hideMapBack = !!activeFlight || (scene.targetP === 0 && viewMode === 'space' && lv === 0);
+  if (els.mapBackBtn && els.mapBackBtn.hidden !== hideMapBack) els.mapBackBtn.hidden = hideMapBack;
+
+  const roverScene = viewMode === 'ground' ? activeScene() : null;
+  const showRoverHud = !!started && !!roverScene?.getRoverTelemetry;
+  if (els.roverHud && els.roverHud.hidden === showRoverHud) els.roverHud.hidden = !showRoverHud;
+  const roverData = roverScene?.getRoverTelemetry?.();
+  document.body.classList.toggle('rover-active', !!roverData?.driving);
+  if (roverData) {
+    const setText = (node, value) => { if (node && node.textContent !== value) node.textContent = value; };
+    setText(els.roverModeBtn, roverData.driving ? '切回徒步视角' : '启动车辆');
+    setText(els.roverOnline, !roverData.ready
+      ? '模型载入中'
+      : roverData.driving
+        ? (roverData.cruising ? '自动巡航' : '车辆在线')
+        : '待命');
+    setText(els.roverBrandLabel, roverData.model ? 'NASA / JPL · PERSEVERANCE' : 'ORBIT · FIELD ROVER');
+    setText(els.roverSpeed, Math.abs(roverData.speed).toFixed(1));
+    setText(els.roverDistance, roverData.distance.toFixed(1));
+    const headingDeg = ((roverData.heading * 180 / Math.PI) % 360 + 360) % 360;
+    setText(els.roverHeading, `${Math.round(headingDeg).toString().padStart(3, '0')}°`);
+    if (els.roverCompass) els.roverCompass.style.transform = `rotate(${headingDeg.toFixed(1)}deg)`;
+    if (els.roverModeBtn) els.roverModeBtn.disabled = !roverData.ready;
+    if (els.roverCruiseBtn) {
+      els.roverCruiseBtn.classList.toggle('on', roverData.cruising);
+      els.roverCruiseBtn.textContent = roverData.cruising ? 'Ⅱ 暂停自动巡航' : '▷ 开始自动巡航';
+      els.roverCruiseBtn.disabled = !roverData.ready || !roverData.driving;
+    }
+    roverDriveButtons.forEach((button) => { button.disabled = !roverData.ready || !roverData.driving; });
+  }
 
   // 准星
   const reticleOn = mode !== 'none';
@@ -3082,6 +4121,8 @@ function tick(now) {
             ? '捏合 → 选中' + (overPlanetName ?? '行星')
             : '这颗还没做'
       );
+    else if (viewMode === 'ground' && roverData?.driving)
+      setHint('WASD / 方向键 = 驾驶探测车　｜　移动手掌 = 环视　｜　五指聚拢保持 = 返回');
     else if (viewMode === 'ground' && groundPinned)
       setHint(armed ? '移动手掌 = 环视　｜　五指聚拢保持 = 返回' : '先捏合一下 → 解锁返回');
     else if (lv === 1) {
@@ -3103,11 +4144,13 @@ function tick(now) {
     if (lv === 0)
       setHint(
         !overPlanet
-          ? '移动准星，对准一颗行星'
+          ? '拖动环视 · 滚轮 / 双指缩放 · 点星体探索'
           : ENTERABLE.has(overPlanetId)
             ? '点击 → 选中' + (overPlanetName ?? '行星')
             : '这颗还没做'
       );
+    else if (viewMode === 'ground' && roverData?.driving)
+      setHint('WASD / 方向键 = 驾驶探测车　｜　拖动视角环顾　｜　Esc = 返回');
     else if (viewMode === 'ground' && groundPinned) setHint('移动准星 = 环视　｜　点击 / 右键 / Esc = 返回');
     else if (lv === 1) {
       const nextName = LAYER_LABEL[viewChain(activePlanet?.id)[2]] ?? '下一层';
@@ -3163,6 +4206,12 @@ requestAnimationFrame(tick);
 ------------------------------------------------ */
 {
   const params = new URLSearchParams(location.search);
+activeFlight = readFlightFromUrl(params);
+renderFlightHud();
+if (params.get('planner') === '1') {
+  journalTab = 'routes';
+  setTimeout(openJournal, 250);
+}
   if (params.get('static') === '1') {
     document.documentElement.classList.add('no-anim');
   }
@@ -3191,6 +4240,7 @@ requestAnimationFrame(tick);
     if (wantPlanet !== 'saturn') closeupScene.preload(wantPlanet);
     const enterPlanet = () => {
       scene.selectPlanet(wantPlanet);
+      markDiscovered(wantPlanet);
       scene.goTo(1);
       scene.p = 1;
       scene.targetP = 1;
@@ -3212,6 +4262,7 @@ requestAnimationFrame(tick);
       scene.goTo(lv);
       scene.p = lv;
       scene.targetP = lv;
+      markDiscovered(activePlanet?.id);
     }, 700);
   }
 
@@ -3227,6 +4278,7 @@ requestAnimationFrame(tick);
         if (activePlanet) { buildCard(activePlanet); buildSkyMoons(activePlanet); }
         scene.selectPlanet(planetId);
       }
+      if (planetId) markDiscovered(planetId);
       // 卫星地表：层级停在近景（1），靠 groundPinned 站住
       // 行星自己的地表：层级要真的推到那一层，否则主循环会把视图顶回去
       const isMoon = !!(owner && owner.id !== wantGround);
@@ -3252,6 +4304,7 @@ requestAnimationFrame(tick);
 
   // 直接进土卫六地表（截图 / 调试用）：现在走 Cassini RADAR 通用地表
   if (params.get('moon') === 'titan') {
+    markDiscovered('saturn');
     setTimeout(() => {
       scene.goTo(2);
       scene.p = 2;

@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>太阳系 · 手势演示</title>
+<title>ORBIT · 太阳系探索计划</title>
+<meta name="description" content="从行星轨道出发，穿过云层，走到卫星地表。自己编排星际远征、记录观察，并导出太阳系学习报告。" />
+<meta name="theme-color" content="#04060c" />
+<meta property="og:title" content="ORBIT · 太阳系探索计划" />
+<meta property="og:description" content="八颗行星与它们的世界，等你亲手探索。自己设计探索航线、记录科学观察，并带走学习报告。" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cellipse cx='32' cy='32' rx='27' ry='11' fill='none' stroke='%23f0c987' stroke-opacity='.5' stroke-width='2.5' transform='rotate(-18 32 32)'/%3E%3Ccircle cx='32' cy='32' r='9.5' fill='%23f3d49a'/%3E%3Ccircle cx='54' cy='24' r='4' fill='%23cfe0ff'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./styles.css" />
 <script type="importmap">
@@ -44,6 +48,37 @@
   <b id="terrainBadgeTitle">实测地形 · USGS / ESA Mars Express</b>
   <span id="terrainBadgeNote">DEM 100 m + SRC 影像 12 m，裁 Stickney 坑；近景颗粒为程序化补足</span>
 </div>
+<aside id="roverHud" class="rover-hud" hidden aria-label="探测车驾驶控制">
+  <div class="rover-hud-head">
+    <div class="rover-brand">
+      <span class="rover-emblem" aria-hidden="true"><i></i><b></b></span>
+      <span><small id="roverBrandLabel">NASA / JPL · PERSEVERANCE</small><strong>行星探测车</strong></span>
+      <i id="roverOnline" class="rover-online">待命</i>
+    </div>
+    <button id="roverModeBtn" class="rover-mode-btn" type="button">启动车辆</button>
+  </div>
+  <div class="rover-data">
+    <div><span>模拟速度</span><b><strong id="roverSpeed">0.0</strong> <small>m/s</small></b></div>
+    <div><span>探索里程</span><b><strong id="roverDistance">0.0</strong> <small>m</small></b></div>
+    <div class="rover-heading"><span>航向</span><b><i id="roverCompass">↑</i><strong id="roverHeading">000°</strong></b></div>
+  </div>
+  <div class="rover-drive">
+    <div class="rover-pad" role="group" aria-label="探测车方向控制">
+      <button type="button" data-rover-drive="forward" aria-label="前进">↑</button>
+      <div>
+        <button type="button" data-rover-drive="left" aria-label="左转">←</button>
+        <button type="button" data-rover-drive="backward" aria-label="后退">↓</button>
+        <button type="button" data-rover-drive="right" aria-label="右转">→</button>
+      </div>
+    </div>
+    <div class="rover-drive-copy">
+      <b>驾驶与观察</b>
+      <span>按住方向键或使用 WASD 行驶</span>
+      <span>拖动视角环顾周围地貌</span>
+      <button id="roverCruiseBtn" type="button">▷ 开始自动巡航</button>
+    </div>
+  </div>
+</aside>
   <div id="specBadge" class="spec-badge" hidden>
     <b>推测剖面</b><span>无人到达 · 按内部结构模型示意</span>
   </div>
@@ -61,6 +96,18 @@
   <div class="view-name" id="viewName">太阳系</div>
   <div class="view-en" id="viewEn">SOLAR SYSTEM</div>
 </div>
+
+<!-- 星图导航：提供八大行星的可见名称、快速选中与本机探索进度 -->
+<nav id="planetDock" class="planet-dock" hidden aria-label="太阳系星图导航">
+  <div class="planet-dock-head">
+    <span>DESTINATIONS <i>太阳系星图</i></span>
+    <b id="planetProgress">已探索 0 / 8</b>
+  </div>
+  <div id="planetDockItems" class="planet-dock-items"></div>
+  <div class="planet-dock-foot"><b>ASTEROID BELT</b><span>火星与木星之间</span><em>拖动环视 · 滚轮 / 双指缩放</em></div>
+</nav>
+
+<button id="mapBackBtn" class="map-back-btn" hidden type="button">← <span>返回太阳系星图</span><kbd>ESC</kbd></button>
 
 <!-- 选中后浮出的行星知识卡（内容由 js/planets.js 填） -->
 <section id="card" class="card" aria-hidden="true" inert aria-label="行星资料">
@@ -243,6 +290,9 @@
     <div class="note-body" id="noteBody"></div>
 
     <p class="cmp-note" id="noteSource"></p>
+    <div class="note-actions">
+      <button type="button" id="saveNoteBtn" class="journal-action-btn">＋ 收进探索手账</button>
+    </div>
   </div>
 </section>
 
@@ -315,6 +365,10 @@
   <div class="btns">
     <button id="recalibBtn" class="ghost">重新校准</button>
     <button id="modeBtn" class="ghost">切到鼠标模式</button>
+    <button id="journalLauncher" class="journal-launcher" type="button" aria-controls="journalPanel" aria-expanded="false">
+      <span><i class="journal-launcher-icon" aria-hidden="true">✦</i> 探索中心</span>
+      <b id="journalLauncherCount">0</b>
+    </button>
   </div>
 </aside>
 
@@ -330,27 +384,124 @@
   </div>
 </div>
 
-<!-- 开场 -->
+<!-- 开场 / 探索任务 -->
 <div id="intro">
-  <div class="intro-card">
-    <div class="mark">SOLAR SYSTEM</div>
-    <h1>太阳系 · 手势演示</h1>
-    <p class="lead">先用 10 秒让它学一下你的手，之后三个手型各管一件事：</p>
-    <ul class="steps">
-      <li><em>1</em><span><b class="hl-p">捏合</b>（食指+拇指）→ 选中行星 / 解锁下一步</span></li>
-      <li><em>2</em><span><b class="hl-o">手掌张开</b>（布）→ 放大　<b class="hl-f">握拳保持</b> → 退回</span></li>
-      <li><em>3</em><span>每到一个层级，要再捏合一次解锁，之后张开/聚拢才生效</span></li>
-    </ul>
-    <p class="now">八颗行星都能点开：<b>土星</b>（近景 → 云顶 → 云下）· 其余七颗各有一层近景</p>
-    <div class="actions">
-      <button id="startCam" class="primary">开启摄像头并校准</button>
-      <button id="startMouse" class="secondary">只用鼠标</button>
+  <div class="intro-shell">
+    <header class="intro-topbar">
+      <a class="intro-brand" href="./" aria-label="太阳系探索首页">
+        <span class="brand-orbit" aria-hidden="true"><i></i></span>
+        <span><b>ORBIT</b><small>太阳系探索计划</small></span>
+      </a>
+      <a class="intro-catalog" href="./入口.html">完整探索地图 <span aria-hidden="true">↗</span></a>
+    </header>
+
+    <div class="intro-layout">
+      <main class="intro-hero">
+        <div class="intro-kicker"><span class="live-dot"></span> INTERACTIVE SOLAR SYSTEM</div>
+        <h1>下一站，<br><em>太阳系。</em></h1>
+        <p class="intro-lead">从行星轨道出发，穿过云层，走到卫星的地平线上。<br>登陆地表后，还能驾驶探测车穿越地貌。</p>
+
+        <div class="intro-stats" aria-label="探索内容">
+          <div><b>08</b><span>行星可探索</span></div>
+          <div><b>3D</b><span>实时空间场景</span></div>
+          <div><b>∞</b><span>从轨道到地表</span></div>
+        </div>
+
+        <div class="intro-actions">
+          <button id="startMouse" class="primary"><span class="cta-icon" aria-hidden="true">↗</span><span>开始探索<small>鼠标 / 触屏</small></span></button>
+          <button id="startCam" class="secondary"><span class="camera-icon" aria-hidden="true">◉</span><span>用手势操控<small>开启摄像头并校准</small></span></button>
+        </div>
+        <p class="intro-privacy"><span aria-hidden="true">⌁</span> 摄像头画面不上传；任务进度和手账只保存在此浏览器。</p>
+        <p class="intro-value">自己编排星际航线 · 带着科学问题探索 · 导出观察报告</p>
+
+        <details class="gesture-guide">
+          <summary>操作说明 <span>鼠标、触屏与手势</span></summary>
+          <div class="gesture-guide-body">
+            <p><b>鼠标 / 触屏</b> 拖动环视、滚轮或双指缩放；点行星进入，右键或 Esc 返回</p>
+            <p><b>键盘</b> 方向键移动准星，1–8 选行星，R 复位视角</p>
+            <p><b>地表探测车</b> 启动车辆后用 WASD / 方向键驾驶，也可开启自动巡航</p>
+            <p><b class="hl-p">捏合</b> 对准行星并选中，或解锁下一步</p>
+            <p><b class="hl-o">张开手掌</b> 前进一层　<b class="hl-f">五指聚拢</b> 返回</p>
+            <p>每到新的一层，再捏合一次即可继续探索。</p>
+          </div>
+        </details>
+      </main>
+
+      <aside class="mission-board" aria-label="精选探索任务">
+        <div class="mission-heading">
+          <div><span>CHOOSE YOUR FLIGHT</span><h2>从一个好奇开始</h2></div>
+          <span class="mission-index">01 — 03</span>
+        </div>
+        <a class="mission-card mission-saturn" href="./?planet=saturn&amp;level=2&amp;auto=mouse">
+          <span class="mission-art" aria-hidden="true"><i></i><b></b></span>
+          <span class="mission-copy"><small>01 · RING WORLD</small><b>飞越土星环</b><em>靠近这颗气态巨行星，看看环与云顶的尺度。</em></span>
+          <span class="mission-arrow" aria-hidden="true">↗</span>
+        </a>
+        <a class="mission-card mission-mars" href="./?planet=mars&amp;level=2&amp;auto=mouse">
+          <span class="mission-art" aria-hidden="true"><i></i><b></b></span>
+          <span class="mission-copy"><small>02 · RED PLANET</small><b>漫步火星地表</b><em>驾驶六轮探测车穿过红色沙丘，沿途观察火星地貌。</em></span>
+          <span class="mission-arrow" aria-hidden="true">↗</span>
+        </a>
+        <a class="mission-card mission-europa" href="./?ground=europa&amp;auto=mouse">
+          <span class="mission-art" aria-hidden="true"><i></i><b></b></span>
+          <span class="mission-copy"><small>03 · OCEAN MOON</small><b>登陆木卫二</b><em>走上冰封世界，木星就在头顶。</em></span>
+          <span class="mission-arrow" aria-hidden="true">↗</span>
+        </a>
+        <button type="button" id="journalIntroBtn" class="mission-journal-link">查看任务进度与探索手账 <span aria-hidden="true">→</span></button>
+        <a class="mission-journal-link" href="./?planner=1">自己编排一趟星际远征 <span aria-hidden="true">↗</span></a>
+        <a class="mission-all" href="./入口.html">还有更多行星、卫星与探索层级 <span aria-hidden="true">→</span></a>
+      </aside>
     </div>
-    <p class="tiny">画面只在本机浏览器里处理，不会上传任何数据。</p>
+    <div class="intro-footer"><span>REAL WORLDS · CURIOUS MINDS</span><span>交互式太阳系 · 本地运行</span></div>
   </div>
 </div>
 
 <div id="toast"></div>
+<div id="journalShade" class="journal-shade" hidden></div>
+<aside id="journalPanel" class="journal-panel" hidden aria-hidden="true" aria-modal="true" role="dialog" aria-labelledby="journalTitle">
+  <header class="journal-header">
+    <div>
+      <p class="journal-eyebrow">ORBIT FIELD NOTES</p>
+      <h2 id="journalTitle">探索中心</h2>
+      <p>把看过的世界与新发现，变成自己的学习记录。</p>
+    </div>
+    <button id="journalClose" class="journal-close" type="button" aria-label="关闭探索中心">×</button>
+  </header>
+  <div id="journalStats" class="journal-stats"></div>
+  <nav class="journal-tabs" aria-label="探索中心内容">
+    <button type="button" class="journal-tab is-active" data-journal-tab="missions" aria-selected="true">探索任务</button>
+    <button type="button" class="journal-tab" data-journal-tab="journal" aria-selected="false">我的手账</button>
+    <button type="button" class="journal-tab" data-journal-tab="routes" aria-selected="false">航线导演</button>
+  </nav>
+  <section id="journalSection" class="journal-section" aria-live="polite"></section>
+  <footer class="journal-footer">
+    <button type="button" id="journalCopyBtn" class="journal-footer-btn">复制当前地点</button>
+    <button type="button" id="journalExportBtn" class="journal-footer-btn is-primary">导出学习报告</button>
+    <p class="journal-privacy">手账与进度保存在此浏览器；摄像头画面不会上传。</p>
+  </footer>
+</aside>
+<aside id="flightHud" class="flight-hud" hidden aria-label="正在进行的星际远征">
+  <header class="flight-hud-head">
+    <div><span id="flightRouteName">FLIGHT PLAN</span><b id="flightPosition">第 1 站 / 3</b></div>
+    <button id="flightExit" class="flight-exit" type="button">结束远征</button>
+  </header>
+  <h2 id="flightStopTitle">火星 · 沙丘勘察</h2>
+  <p id="flightQuestion" class="flight-question"></p>
+  <div id="flightProgress" class="flight-progress" aria-hidden="true"></div>
+  <div id="flightObservationWrap" class="flight-observation-wrap">
+    <button id="flightObserveBtn" class="flight-observe-btn" type="button">✎ 记录我的观察</button>
+    <p id="flightObservationSaved" class="flight-observation-saved" hidden></p>
+    <form id="flightObservationForm" class="flight-observation-form" hidden>
+      <label for="flightObservationText">写下你看见的证据或想法</label>
+      <textarea id="flightObservationText" rows="3" maxlength="600" placeholder="例如：我注意到……这让我猜想……"></textarea>
+      <div><button type="button" id="flightObservationCancel">取消</button><button type="submit">保存观察</button></div>
+    </form>
+  </div>
+  <footer class="flight-hud-actions">
+    <button id="flightPrev" type="button">← 上一站</button>
+    <button id="flightNext" type="button">下一站 →</button>
+  </footer>
+</aside>
 <div id="errbox" hidden></div>
 
 <script type="module" src="./js/main.js"></script>
