@@ -1051,10 +1051,22 @@ export class GroundScene {
     this.roverHeading = 0;
     this.roverDistance = 0;
     this.roverSpeed = 0;
+    this.roverAcceleration = 0;
+    this.roverSteering = 0;
+    this.roverPitch = 0;
+    this.roverRoll = 0;
+    this.roverSlope = 0;
     this.roverReady = false;
     this.roverCameraMix = 0;
+    this.roverCameraMode = 'chase';
     this.roverWheelAngle = 0;
     this.roverWheelRadius = 0.37;
+    this.roverWheelStates = [];
+    this.roverTrackDistance = 0;
+    this.roverScanning = false;
+    this.roverScanProgress = 0;
+    this.roverScanCount = 0;
+    this.roverScanMarkerAge = 99;
     this._buildRover();
     this._updateCamera();
 
@@ -1089,11 +1101,12 @@ export class GroundScene {
   _buildRover() {
     const rover = new THREE.Group();
     rover.name = 'ORBIT exploration rover';
+    rover.rotation.order = 'YXZ';
 
     // 地表本身使用自定义着色器，额外给机械车体一套同方向的物理光照。
-    const roverAmbient = new THREE.HemisphereLight(0xdbe9f7, 0x453526, 1.45);
+    const roverAmbient = new THREE.HemisphereLight(0xcbd8e5, 0x3c2d22, 0.78);
     this.scene.add(roverAmbient);
-    const roverSun = new THREE.DirectionalLight(this.cfg.sunColor ?? 0xffead0, 3.6);
+    const roverSun = new THREE.DirectionalLight(this.cfg.sunColor ?? 0xffead0, 2.45);
     roverSun.position.copy(this.sunDir).multiplyScalar(100);
     this.scene.add(roverSun);
 
@@ -1207,13 +1220,15 @@ export class GroundScene {
     this.rover.position.set(this.roverX, this._terrainHeight(this.roverX, this.roverZ), this.roverZ);
 
     // 柔和的“扬尘”粒子：在真空天体上保留更短、更淡的颗粒轨迹。
-    const dustCount = 30;
+    const dustCount = 120;
     this.dustParticles = Array.from({ length: dustCount }, () => ({
       position: new THREE.Vector3(0, -100, 0), velocity: new THREE.Vector3(), age: 9, life: 1.4,
+      size: 0.65 + Math.random() * 1.35,
     }));
     const dustGeometry = new THREE.BufferGeometry();
     dustGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(dustCount * 3), 3));
     dustGeometry.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(dustCount), 1));
+    dustGeometry.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(this.dustParticles.map((p) => p.size)), 1));
     const dustColor = new THREE.Color(this.cfg.palette?.[1] ?? '#b8a58d');
     this.dustMaterial = new THREE.ShaderMaterial({
       transparent: true,
@@ -1221,12 +1236,13 @@ export class GroundScene {
       uniforms: { uColor: { value: dustColor }, uVacuum: { value: (this.cfg.stars ?? 0) > 0.4 ? 0.35 : 1 } },
       vertexShader: `
         attribute float aAlpha;
+        attribute float aSize;
         varying float vAlpha;
         void main() {
           vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = clamp(175.0 / max(1.0, -mv.z), 3.0, 24.0);
+          gl_PointSize = clamp(aSize * 145.0 / max(1.0, -mv.z), 2.0, 34.0);
         }
       `,
       fragmentShader: `
@@ -1247,7 +1263,136 @@ export class GroundScene {
     this.dustSpawnClock = 0;
     this.dustCursor = 0;
     this.dustGeometry = dustGeometry;
+    this._buildRoverEffects();
+    this._registerRoverWheels();
     this._loadDetailedRover();
+  }
+
+  /* Contact shadows, persistent paired tire tracks and the terrain scanner are
+     deliberately cheap geometry. They share the exact CPU terrain sampler used
+     by the wheels, so the vehicle no longer looks like a sprite floating over it. */
+  _buildRoverEffects() {
+    const shadowGeometry = new THREE.PlaneGeometry(4.6, 5.0, 8, 8);
+    shadowGeometry.rotateX(-Math.PI / 2);
+    this.roverShadow = new THREE.Mesh(shadowGeometry, new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        void main() {
+          vec2 p = (vUv - 0.5) * vec2(1.0, 1.14);
+          float d = length(p);
+          float core = 1.0 - smoothstep(0.10, 0.49, d);
+          float contact = 1.0 - smoothstep(0.02, 0.25, d);
+          gl_FragColor = vec4(0.055, 0.035, 0.022, core * 0.28 + contact * 0.22);
+        }
+      `,
+    }));
+    this.roverShadow.renderOrder = 2;
+    this.roverShadow.frustumCulled = false;
+    this.scene.add(this.roverShadow);
+
+    const trackCanvas = document.createElement('canvas');
+    trackCanvas.width = 64;
+    trackCanvas.height = 128;
+    const ctx = trackCanvas.getContext('2d');
+    ctx.clearRect(0, 0, 64, 128);
+    ctx.strokeStyle = 'rgba(255,255,255,.72)';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    for (let y = 10; y < 128; y += 22) {
+      ctx.beginPath();
+      ctx.moveTo(10, y - 6);
+      ctx.lineTo(30, y + 4);
+      ctx.lineTo(54, y - 6);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,.38)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(7, 0, 50, 128);
+    const trackTexture = new THREE.CanvasTexture(trackCanvas);
+    trackTexture.colorSpace = THREE.SRGBColorSpace;
+    const trackGeometry = new THREE.PlaneGeometry(0.42, 0.74);
+    trackGeometry.rotateX(-Math.PI / 2);
+    this.roverTracks = new THREE.InstancedMesh(trackGeometry, new THREE.MeshBasicMaterial({
+      color: new THREE.Color(this.cfg.palette?.[2] ?? '#33291f').multiplyScalar(0.58),
+      map: trackTexture,
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    }), 240);
+    this.roverTracks.count = 0;
+    this.roverTracks.frustumCulled = false;
+    this.roverTracks.renderOrder = 3;
+    this.scene.add(this.roverTracks);
+    this.roverTrackCursor = 0;
+    this.trackMatrix = new THREE.Matrix4();
+    this.trackQuat = new THREE.Quaternion();
+    this.trackAlign = new THREE.Quaternion();
+    this.trackYaw = new THREE.Quaternion();
+    this.trackScale = new THREE.Vector3(1, 1, 1);
+    this.trackUp = new THREE.Vector3(0, 1, 0);
+
+    this.scanRings = [0, 1].map(() => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(97 * 3), 3));
+      const ring = new THREE.LineLoop(geometry, new THREE.LineBasicMaterial({
+        color: 0x2aa891, transparent: true, opacity: 0, depthWrite: false,
+      }));
+      ring.visible = false;
+      ring.frustumCulled = false;
+      ring.renderOrder = 7;
+      this.scene.add(ring);
+      return ring;
+    });
+    const markerCanvas = document.createElement('canvas');
+    markerCanvas.width = markerCanvas.height = 64;
+    const markerCtx = markerCanvas.getContext('2d');
+    markerCtx.strokeStyle = '#ffffff';
+    markerCtx.lineWidth = 5;
+    markerCtx.beginPath();
+    markerCtx.arc(32, 32, 20, 0, Math.PI * 2);
+    markerCtx.stroke();
+    markerCtx.fillStyle = '#ffffff';
+    markerCtx.beginPath();
+    markerCtx.arc(32, 32, 5, 0, Math.PI * 2);
+    markerCtx.fill();
+    const markerTexture = new THREE.CanvasTexture(markerCanvas);
+    markerTexture.colorSpace = THREE.SRGBColorSpace;
+    const scanGeometry = new THREE.BufferGeometry();
+    scanGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3));
+    this.scanMarkers = new THREE.Points(scanGeometry, new THREE.PointsMaterial({
+      color: 0x53cbb2, map: markerTexture, size: 0.34, transparent: true, opacity: 0,
+      depthWrite: false, sizeAttenuation: true, alphaTest: 0.025,
+    }));
+    this.scanMarkers.frustumCulled = false;
+    this.scanMarkers.renderOrder = 7;
+    this.scene.add(this.scanMarkers);
+  }
+
+  _registerRoverWheels() {
+    this.rover.updateMatrixWorld(true);
+    this.roverWheelStates = this.roverWheels.map((wheel) => {
+      const world = wheel.getWorldPosition(new THREE.Vector3());
+      const contactLocal = this.rover.worldToLocal(world.clone());
+      contactLocal.y -= this.roverWheelRadius;
+      return {
+        wheel,
+        basePosition: wheel.position.clone(),
+        baseRotation: wheel.rotation.clone(),
+        contactLocal,
+        work: new THREE.Vector3(),
+        suspension: 0,
+      };
+    });
   }
 
   async _loadDetailedRover() {
@@ -1272,6 +1417,17 @@ export class GroundScene {
         if (node.isMesh) {
           node.castShadow = true;
           node.receiveShadow = true;
+          // cloneSkeleton shares materials. Clone before tuning or one ground
+          // instance would darken every subsequently visited world.
+          node.material = Array.isArray(node.material)
+            ? node.material.map((material) => material.clone())
+            : node.material.clone();
+          const materials = Array.isArray(node.material) ? node.material : [node.material];
+          for (const material of materials) {
+            if (material.color) material.color.multiplyScalar(0.84);
+            if ('roughness' in material) material.roughness = Math.max(material.roughness, 0.52);
+            if ('envMapIntensity' in material) material.envMapIntensity = 0.65;
+          }
         }
       });
 
@@ -1290,7 +1446,8 @@ export class GroundScene {
       this.rover.add(model);
       this.roverModel = model;
       this.roverWheels = wheelRig.pivots;
-      this.roverWheelRadius = wheelRig.radius;
+      this.roverWheelRadius = Math.max(0.12, wheelRig.radius * model.scale.y);
+      this._registerRoverWheels();
       this.roverReady = true;
       this.rover.visible = true;
     } catch (error) {
@@ -1298,6 +1455,140 @@ export class GroundScene {
       this.rover.visible = true;
       console.warn('[rover] NASA Perseverance model failed to load; keeping the local fallback model.', error);
     }
+  }
+
+  startRoverScan() {
+    if (!this.roverReady || this.roverScanning) return false;
+    this.roverScanning = true;
+    this.roverScanProgress = 0;
+    this.roverScanX = this.roverX;
+    this.roverScanZ = this.roverZ;
+    this.roverScanMarkerAge = 0;
+    const positions = this.scanMarkers.geometry.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const angle = i * 2.399963 + this.roverHeading * 0.35;
+      const radius = 3.2 + (i % 4) * 2.25;
+      const x = this.roverScanX + Math.sin(angle) * radius;
+      const z = this.roverScanZ + Math.cos(angle) * radius;
+      positions.setXYZ(i, x, this._terrainHeight(x, z) + 0.13, z);
+    }
+    positions.needsUpdate = true;
+    return true;
+  }
+
+  cycleRoverCamera() {
+    this.roverCameraMode = this.roverCameraMode === 'chase' ? 'mast' : 'chase';
+    this.yaw = this.targetYaw = 0;
+    this.pitch = this.targetPitch = 0;
+    return this.roverCameraMode;
+  }
+
+  _emitRoverTracks() {
+    const forwardX = Math.sin(this.roverHeading);
+    const forwardZ = Math.cos(this.roverHeading);
+    const sideX = Math.cos(this.roverHeading);
+    const sideZ = -Math.sin(this.roverHeading);
+    for (const side of [-1, 1]) {
+      const x = this.roverX + sideX * side * 0.84 - forwardX * 0.25;
+      const z = this.roverZ + sideZ * side * 0.84 - forwardZ * 0.25;
+      const step = 0.18;
+      const dx = (this._terrainHeight(x + step, z) - this._terrainHeight(x - step, z)) / (step * 2);
+      const dz = (this._terrainHeight(x, z + step) - this._terrainHeight(x, z - step)) / (step * 2);
+      const normal = new THREE.Vector3(-dx, 1, -dz).normalize();
+      this.trackAlign.setFromUnitVectors(this.trackUp, normal);
+      this.trackYaw.setFromAxisAngle(this.trackUp, this.roverHeading);
+      this.trackQuat.copy(this.trackAlign).multiply(this.trackYaw);
+      this.trackMatrix.compose(
+        new THREE.Vector3(x, this._terrainHeight(x, z) + 0.028, z),
+        this.trackQuat,
+        this.trackScale
+      );
+      this.roverTracks.setMatrixAt(this.roverTrackCursor++ % 240, this.trackMatrix);
+    }
+    this.roverTracks.count = Math.min(240, this.roverTrackCursor);
+    this.roverTracks.instanceMatrix.needsUpdate = true;
+  }
+
+  _updateRoverPose(dt) {
+    const fx = Math.sin(this.roverHeading);
+    const fz = Math.cos(this.roverHeading);
+    const sx = Math.cos(this.roverHeading);
+    const sz = -Math.sin(this.roverHeading);
+    const front = this._terrainHeight(this.roverX + fx * 1.1, this.roverZ + fz * 1.1);
+    const rear = this._terrainHeight(this.roverX - fx * 1.1, this.roverZ - fz * 1.1);
+    const right = this._terrainHeight(this.roverX + sx * 0.84, this.roverZ + sz * 0.84);
+    const left = this._terrainHeight(this.roverX - sx * 0.84, this.roverZ - sz * 0.84);
+    const targetPitch = -Math.atan2(front - rear, 2.2) - this.roverAcceleration * 0.014;
+    const targetRoll = Math.atan2(right - left, 1.68);
+    const response = 1 - Math.exp(-dt * 5.5);
+    this.roverPitch += (targetPitch - this.roverPitch) * response;
+    this.roverRoll += (targetRoll - this.roverRoll) * response;
+    this.roverSlope = Math.hypot((front - rear) / 2.2, (right - left) / 1.68);
+    const groundY = (front + rear + right + left) * 0.25 + 0.015;
+    this.rover.position.y += (groundY - this.rover.position.y) * (1 - Math.exp(-dt * 9));
+    this.rover.rotation.set(this.roverPitch, this.roverHeading, this.roverRoll, 'YXZ');
+
+    for (const state of this.roverWheelStates) {
+      state.wheel.position.copy(state.basePosition);
+      state.wheel.rotation.copy(state.baseRotation);
+    }
+    this.rover.updateMatrixWorld(true);
+    const suspensionResponse = 1 - Math.exp(-dt * 15);
+    const modelScale = this.roverModel?.scale.y ?? 1;
+    for (const state of this.roverWheelStates) {
+      state.work.copy(state.contactLocal).applyMatrix4(this.rover.matrixWorld);
+      const targetY = this._terrainHeight(state.work.x, state.work.z);
+      const delta = THREE.MathUtils.clamp(targetY - state.work.y, -0.28, 0.28);
+      state.suspension += (delta - state.suspension) * suspensionResponse;
+      state.wheel.position.y = state.basePosition.y + state.suspension / modelScale;
+      state.wheel.rotation.x = state.baseRotation.x + this.roverWheelAngle;
+      const axle = state.contactLocal.z;
+      const steerFactor = Math.abs(axle) < 0.35 ? 0 : Math.sign(axle) * (Math.abs(axle) > 0.7 ? 1 : 0.5);
+      state.wheel.rotation.y = state.baseRotation.y + this.roverSteering * steerFactor;
+    }
+
+    this.roverShadow.position.set(this.roverX, this.rover.position.y, this.roverZ);
+    this.roverShadow.rotation.y = this.roverHeading;
+    const attr = this.roverShadow.geometry.getAttribute('position');
+    for (let i = 0; i < attr.count; i++) {
+      const x = attr.getX(i);
+      const z = attr.getZ(i);
+      const wx = this.roverX + Math.cos(this.roverHeading) * x + Math.sin(this.roverHeading) * z;
+      const wz = this.roverZ - Math.sin(this.roverHeading) * x + Math.cos(this.roverHeading) * z;
+      attr.setY(i, this._terrainHeight(wx, wz) - this.rover.position.y + 0.035);
+    }
+    attr.needsUpdate = true;
+  }
+
+  _updateRoverScanner(dt) {
+    this.roverScanMarkerAge += dt;
+    if (this.roverScanning) {
+      this.roverScanProgress = Math.min(1, this.roverScanProgress + dt / 2.6);
+      if (this.roverScanProgress >= 1) {
+        this.roverScanning = false;
+        this.roverScanCount++;
+      }
+    }
+    for (let i = 0; i < this.scanRings.length; i++) {
+      const ring = this.scanRings[i];
+      const phase = this.roverScanProgress - i * 0.16;
+      const visible = this.roverScanning && phase > 0 && phase < 0.92;
+      ring.visible = visible;
+      if (!visible) continue;
+      const radius = 0.9 + phase * 15;
+      const attr = ring.geometry.getAttribute('position');
+      for (let j = 0; j < attr.count; j++) {
+        const a = j / (attr.count - 1) * Math.PI * 2;
+        const x = this.roverScanX + Math.sin(a) * radius;
+        const z = this.roverScanZ + Math.cos(a) * radius;
+        attr.setXYZ(j, x, this._terrainHeight(x, z) + 0.075, z);
+      }
+      attr.needsUpdate = true;
+      ring.material.opacity = Math.sin(Math.min(1, phase / 0.92) * Math.PI) * 0.72;
+    }
+    const markerIn = THREE.MathUtils.smoothstep(this.roverScanProgress, 0.28, 0.68);
+    const markerOut = 1 - THREE.MathUtils.smoothstep(this.roverScanMarkerAge, 5.0, 7.0);
+    this.scanMarkers.material.opacity = markerIn * markerOut * 0.9;
   }
 
   setRoverMode(enabled) {
@@ -1327,8 +1618,15 @@ export class GroundScene {
       ready: this.roverReady,
       model: !!this.roverModel,
       speed: this.roverSpeed,
+      acceleration: this.roverAcceleration,
       distance: this.roverDistance,
       heading: this.roverHeading,
+      slope: this.roverSlope,
+      cameraMode: this.roverCameraMode,
+      scanning: this.roverScanning,
+      scanProgress: this.roverScanProgress,
+      scanCount: this.roverScanCount,
+      trackCount: this.roverTracks?.count ?? 0,
     };
   }
 
@@ -2296,12 +2594,17 @@ export class GroundScene {
     const sideX = Math.cos(this.roverHeading);
     const sideZ = -Math.sin(this.roverHeading);
     const mobileChase = window.innerWidth <= 640;
-    const chaseDistance = mobileChase ? 7.0 : 5.6;
-    const chaseSide = mobileChase ? 0.9 : 1.15;
+    const mastView = this.roverCameraMode === 'mast';
+    const chaseDistance = mastView ? -0.12 : mobileChase ? 7.0 : 5.9;
+    const chaseSide = mastView ? 0 : mobileChase ? 0.9 : 1.28;
     const chaseX = this.roverX - forwardX * chaseDistance - sideX * chaseSide;
     const chaseZ = this.roverZ - forwardZ * chaseDistance - sideZ * chaseSide;
     const mix = this.roverCameraMix;
-    const chaseY = mix > 0.001 ? this._terrainHeight(chaseX, chaseZ) + 2.9 : walkY;
+    const chaseY = mix > 0.001
+      ? mastView
+        ? this.rover.position.y + 2.42
+        : this._terrainHeight(chaseX, chaseZ) + 2.75
+      : walkY;
 
     this.camera.position.set(
       THREE.MathUtils.lerp(walkX, chaseX, mix),
@@ -2309,11 +2612,23 @@ export class GroundScene {
       THREE.MathUtils.lerp(walkZ, chaseZ, mix)
     );
     const walkYaw = Math.PI + this.yaw;
-    const chaseYaw = Math.PI + this.roverHeading + this.yaw + (mobileChase ? 0.13 : 0.12);
+    const chaseYaw = Math.PI + this.roverHeading + this.yaw + (mastView ? 0 : mobileChase ? 0.13 : 0.12);
     const cameraYaw = walkYaw + Math.atan2(Math.sin(chaseYaw - walkYaw), Math.cos(chaseYaw - walkYaw)) * mix;
     const walkPitch = this.pitch - 0.035;
-    const chasePitch = this.pitch - 0.26;
-    this.camera.rotation.set(THREE.MathUtils.lerp(walkPitch, chasePitch, mix), cameraYaw, 0);
+    const chasePitch = this.pitch + (mastView ? -0.045 : -0.24);
+    const speedRatio = Math.min(1, Math.abs(this.roverSpeed) / 1.65);
+    const vibration = mix * speedRatio * (mastView ? 0.013 : 0.008);
+    this.camera.position.y += Math.sin(this.t * 17.3) * vibration;
+    this.camera.rotation.set(
+      THREE.MathUtils.lerp(walkPitch, chasePitch, mix),
+      cameraYaw,
+      Math.sin(this.t * 12.7) * vibration * 0.12
+    );
+    const targetFov = (this.cfg.fov ?? 66) + mix * speedRatio * (mastView ? 2.2 : 1.1);
+    if (Math.abs(this.camera.fov - targetFov) > 0.015) {
+      this.camera.fov += (targetFov - this.camera.fov) * 0.08;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   update(dt) {
@@ -2325,27 +2640,40 @@ export class GroundScene {
 
     const cameraTarget = this.roverDriving ? 1 : 0;
     this.roverCameraMix += (cameraTarget - this.roverCameraMix) * (1 - Math.exp(-dt * 2.4));
-    const forward = this.roverInput.forward || (this.roverDriving && this.roverCruise ? 0.55 : 0);
+    const forward = this.roverInput.forward || (this.roverDriving && this.roverCruise ? 0.46 : 0);
     const turn = this.roverInput.turn;
-    this.roverSpeed = this.roverDriving ? forward * 2.7 : 0;
-    if (this.roverDriving) {
-      this.roverHeading += turn * dt * 0.82;
+    const targetSpeed = this.roverDriving ? forward * 1.65 : 0;
+    const previousSpeed = this.roverSpeed;
+    const accelerating = Math.abs(targetSpeed) > Math.abs(previousSpeed);
+    const rate = accelerating ? 1.35 : 2.35;
+    this.roverSpeed += THREE.MathUtils.clamp(targetSpeed - previousSpeed, -rate * dt, rate * dt);
+    if (Math.abs(this.roverSpeed) < 0.002 && targetSpeed === 0) this.roverSpeed = 0;
+    this.roverAcceleration = dt > 0 ? (this.roverSpeed - previousSpeed) / dt : 0;
+    this.roverSteering += (turn * 0.38 - this.roverSteering) * (1 - Math.exp(-dt * 7));
+    if (this.roverDriving || Math.abs(this.roverSpeed) > 0.001) {
+      const steeringAuthority = 0.38 + Math.min(1, Math.abs(this.roverSpeed) / 1.1) * 0.62;
+      this.roverHeading += turn * steeringAuthority * dt * 0.88 * (this.roverSpeed < -0.02 ? -1 : 1);
       const travel = this.roverSpeed * dt;
       this.roverX += Math.sin(this.roverHeading) * travel;
       this.roverZ += Math.cos(this.roverHeading) * travel;
       this.roverDistance += Math.abs(travel);
-      this.rover.position.set(this.roverX, this._terrainHeight(this.roverX, this.roverZ), this.roverZ);
-      this.rover.rotation.y = this.roverHeading;
+      this.rover.position.x = this.roverX;
+      this.rover.position.z = this.roverZ;
       this.roverWheelAngle -= travel / this.roverWheelRadius;
-      for (const wheel of this.roverWheels) wheel.rotation.x = this.roverWheelAngle;
+      this.roverTrackDistance += Math.abs(travel);
+      while (this.roverTrackDistance >= 0.34) {
+        this.roverTrackDistance -= 0.34;
+        this._emitRoverTracks();
+      }
     }
-    this.rover.position.y = this._terrainHeight(this.roverX, this.roverZ);
+    this._updateRoverPose(dt);
 
     // 车轮卷起的细尘在大气星体上散开，在无大气天体上迅速坠回地面。
     this.dustSpawnClock += dt;
     if (Math.abs(this.roverSpeed) > 0.16) {
-      while (this.dustSpawnClock > 0.055) {
-        this.dustSpawnClock -= 0.055;
+      let spawned = 0;
+      while (this.dustSpawnClock > 0.04 && spawned++ < 5) {
+        this.dustSpawnClock -= 0.04;
         const p = this.dustParticles[this.dustCursor++ % this.dustParticles.length];
         const rearX = -Math.sin(this.roverHeading);
         const rearZ = -Math.cos(this.roverHeading);
@@ -2355,24 +2683,37 @@ export class GroundScene {
           this._terrainHeight(this.roverX, this.roverZ) + 0.22 + Math.random() * 0.12,
           this.roverZ + rearZ * 0.86 - Math.sin(this.roverHeading) * side * 0.84 + (Math.random() - 0.5) * 0.24
         );
-        p.velocity.set(rearX * (0.7 + Math.random() * 0.6), 0.18 + Math.random() * 0.28, rearZ * (0.7 + Math.random() * 0.6));
+        p.velocity.set(
+          rearX * (0.45 + Math.random() * 0.75) + (Math.random() - 0.5) * 0.3,
+          0.16 + Math.random() * 0.34,
+          rearZ * (0.45 + Math.random() * 0.75) + (Math.random() - 0.5) * 0.3
+        );
         p.age = 0;
-        p.life = 0.7 + Math.random() * 0.8;
+        p.life = 0.65 + Math.random() * 1.05;
+        p.size = 0.65 + Math.random() * 1.35;
       }
+    } else {
+      this.dustSpawnClock = 0;
     }
     const positionAttribute = this.dustGeometry.getAttribute('position');
     const alphaAttribute = this.dustGeometry.getAttribute('aAlpha');
+    const sizeAttribute = this.dustGeometry.getAttribute('aSize');
     this.dustParticles.forEach((p, i) => {
       p.age += dt;
       if (p.age < p.life) {
         p.position.addScaledVector(p.velocity, dt);
         p.velocity.multiplyScalar(Math.exp(-dt * 0.7));
+        p.velocity.y -= dt * ((this.cfg.stars ?? 0) > 0.4 ? 1.5 : 0.52);
       }
       positionAttribute.setXYZ(i, p.position.x, p.position.y, p.position.z);
       alphaAttribute.setX(i, p.age < p.life ? Math.pow(1 - p.age / p.life, 1.7) : 0);
+      sizeAttribute.setX(i, p.size * (1 + Math.min(1.5, p.age * 0.8)));
     });
     positionAttribute.needsUpdate = true;
     alphaAttribute.needsUpdate = true;
+    sizeAttribute.needsUpdate = true;
+
+    this._updateRoverScanner(dt);
 
     this._updateCamera();
     if (this.sky) this.sky.position.copy(this.camera.position);

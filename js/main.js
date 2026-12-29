@@ -56,6 +56,11 @@ const els = {
   roverHeading: $('roverHeading'),
   roverCompass: $('roverCompass'),
   roverCruiseBtn: $('roverCruiseBtn'),
+  roverScanBtn: $('roverScanBtn'),
+  roverCameraBtn: $('roverCameraBtn'),
+  roverSlope: $('roverSlope'),
+  roverViewLabel: $('roverViewLabel'),
+  roverScanResult: $('roverScanResult'),
   panel: $('panel'),
   cam: $('cam'),
   skel: $('skel'),
@@ -2515,6 +2520,20 @@ els.roverCruiseBtn?.addEventListener('click', () => {
   roverScene.roverCruise = !roverScene.roverCruise;
 });
 
+function triggerRoverScan() {
+  const roverScene = viewMode === 'ground' ? activeScene() : null;
+  if (!roverScene?.startRoverScan?.()) return;
+  toast('地形扫描已开始 · 正在融合周围测点', 1800);
+}
+
+els.roverScanBtn?.addEventListener('click', triggerRoverScan);
+els.roverCameraBtn?.addEventListener('click', () => {
+  const roverScene = viewMode === 'ground' ? activeScene() : null;
+  if (!roverScene?.roverDriving) return;
+  const cameraMode = roverScene.cycleRoverCamera();
+  toast(cameraMode === 'mast' ? '桅杆相机 · 与车体同步俯仰' : '跟随相机 · 六轮地形观测', 1600);
+});
+
 roverDriveButtons.forEach((button) => {
   const action = button.dataset.roverDrive;
   const release = () => {
@@ -2988,6 +3007,14 @@ function gestureAction(pose) {
       closeDossier();
       cmdLockUntil = performance.now() + 500;
     }
+    return;
+  }
+
+  /* 驾驶时知识标注已经视觉淡出，不能再让它们抢先接住捏合。
+     模态浮层仍然保持最高优先级；这里只接管真实地表的探测车扫描。 */
+  if (viewMode === 'ground' && pose === 'pinch' && activeScene()?.roverDriving) {
+    triggerRoverScan();
+    cmdLockUntil = performance.now() + 700;
     return;
   }
 
@@ -3551,6 +3578,18 @@ window.addEventListener('keydown', (e) => {
     syncRoverDriveInput();
     return;
   }
+  if (viewMode === 'ground' && activeScene()?.roverDriving && !e.target?.closest?.('input, textarea, select, [contenteditable="true"]')) {
+    if (e.key === 'e' || e.key === 'E') {
+      e.preventDefault();
+      triggerRoverScan();
+      return;
+    }
+    if (e.key === 'c' || e.key === 'C') {
+      e.preventDefault();
+      els.roverCameraBtn?.click();
+      return;
+    }
+  }
   // 焦点在按钮上（例如「对比地球」）时，Enter / 空格交给按钮自己处理，
   // 否则会同时触发下面的场景动作，点一下等于干了两件事
   if (e.key !== 'Escape' && e.target?.closest?.('button, a, summary, input, select, textarea, [contenteditable="true"]')) return;
@@ -4002,7 +4041,7 @@ function tick(now) {
     setText(els.roverOnline, !roverData.ready
       ? '模型载入中'
       : roverData.driving
-        ? (roverData.cruising ? '自动巡航' : '车辆在线')
+        ? (roverData.scanning ? '地形测绘' : roverData.cruising ? '自动巡航' : '车辆在线')
         : '待命');
     setText(els.roverBrandLabel, roverData.model ? 'NASA / JPL · PERSEVERANCE' : 'ORBIT · FIELD ROVER');
     setText(els.roverSpeed, Math.abs(roverData.speed).toFixed(1));
@@ -4010,12 +4049,31 @@ function tick(now) {
     const headingDeg = ((roverData.heading * 180 / Math.PI) % 360 + 360) % 360;
     setText(els.roverHeading, `${Math.round(headingDeg).toString().padStart(3, '0')}°`);
     if (els.roverCompass) els.roverCompass.style.transform = `rotate(${headingDeg.toFixed(1)}deg)`;
+    setText(els.roverSlope, `${(Math.atan(roverData.slope) * 180 / Math.PI).toFixed(1)}°`);
+    setText(els.roverViewLabel, roverData.driving
+      ? (roverData.cameraMode === 'mast' ? '桅杆相机 · 车体联动' : '跟随观测 · 地形联动')
+      : '跟随观测');
     if (els.roverModeBtn) els.roverModeBtn.disabled = !roverData.ready;
     if (els.roverCruiseBtn) {
       els.roverCruiseBtn.classList.toggle('on', roverData.cruising);
       els.roverCruiseBtn.textContent = roverData.cruising ? 'Ⅱ 暂停自动巡航' : '▷ 开始自动巡航';
       els.roverCruiseBtn.disabled = !roverData.ready || !roverData.driving;
     }
+    if (els.roverScanBtn) {
+      els.roverScanBtn.disabled = !roverData.ready || roverData.scanning;
+      els.roverScanBtn.classList.toggle('on', roverData.scanning);
+      els.roverScanBtn.querySelector('span').textContent = roverData.scanning ? '◎ 测绘中' : '◎ 地形扫描';
+    }
+    if (els.roverCameraBtn) {
+      els.roverCameraBtn.disabled = !roverData.ready || !roverData.driving;
+      els.roverCameraBtn.querySelector('span').textContent = roverData.cameraMode === 'mast' ? '◉ 跟车视角' : '◉ 桅杆视角';
+    }
+    setText(els.roverScanResult, roverData.scanning
+      ? `测绘 ${Math.round(roverData.scanProgress * 100)}% · 正在融合 12 个地形测点`
+      : roverData.scanCount
+        ? `第 ${roverData.scanCount} 次测绘完成 · 坡度 ${(Math.atan(roverData.slope) * 180 / Math.PI).toFixed(1)}° · 测点已标记`
+        : '测绘仪待命 · E / 捏合扫描周围地形');
+    document.body.classList.toggle('rover-scanning', roverData.scanning);
     roverDriveButtons.forEach((button) => { button.disabled = !roverData.ready || !roverData.driving; });
   }
 

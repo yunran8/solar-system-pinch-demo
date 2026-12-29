@@ -2075,6 +2075,11 @@ body.rover-active .rover-online::before { background: #8fe6b8; box-shadow: 0 0 1
 .rover-data .rover-heading b { align-items: center; gap: 6px; }
 .rover-heading i { display: inline-block; color: #f0c987; font-style: normal; transition: transform .12s linear; }
 .rover-heading strong { font-size: 11px; font-weight: 500; }
+.rover-telemetry-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0 0; color: rgba(190,210,240,.48); font: 8px/1.2 ui-monospace,Consolas,monospace; letter-spacing: .03em; }
+.rover-telemetry-strip > span { display: inline-flex; align-items: center; gap: 5px; }
+.rover-telemetry-strip i { width: 4px; height: 4px; border-radius: 50%; background: #e7c383; box-shadow: 0 0 7px rgba(231,195,131,.45); }
+.rover-telemetry-strip b { color: rgba(232,237,247,.84); font-weight: 500; }
+#roverViewLabel { color: rgba(139,217,208,.68); }
 .rover-drive { display: grid; grid-template-columns: 122px minmax(0,1fr); align-items: center; gap: 13px; padding-top: 12px; }
 .rover-pad { display: grid; justify-items: center; gap: 4px; touch-action: none; }
 .rover-pad > div { display: flex; gap: 4px; }
@@ -2086,6 +2091,16 @@ body.rover-active .rover-online::before { background: #8fe6b8; box-shadow: 0 0 1
 .rover-drive-copy > span { color: rgba(190,210,240,.5); font-size: 9px; line-height: 1.3; }
 .rover-drive-copy > button { justify-self: start; margin-top: 3px; padding: 5px 8px; border-color: rgba(139,217,208,.19); border-radius: 7px; background: rgba(94,167,165,.07); color: #a6ded5; font-size: 9px; }
 .rover-drive-copy > button:hover,.rover-drive-copy > button.on { border-color: rgba(143,230,184,.44); background: rgba(143,230,184,.12); color: #aaf0ce; }
+.rover-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 11px; }
+.rover-actions button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 8px 9px; border-color: rgba(139,217,208,.18); border-radius: 9px; background: rgba(94,167,165,.055); color: rgba(195,229,222,.82); font-size: 9px; text-align: left; }
+.rover-actions button:hover:not(:disabled), .rover-actions button.on { border-color: rgba(140,233,213,.48); background: rgba(140,233,213,.11); color: #b4f5e3; }
+.rover-actions button:disabled { opacity: .32; }
+.rover-actions kbd { padding: 2px 4px; border: 1px solid rgba(190,210,240,.12); border-radius: 4px; color: rgba(190,210,240,.4); background: rgba(255,255,255,.025); font: 7px/1 ui-monospace,Consolas,monospace; }
+.rover-scan-result { min-height: 12px; margin: 8px 0 0; color: rgba(190,210,240,.43); font: 8px/1.45 ui-monospace,Consolas,monospace; letter-spacing: .02em; }
+body.rover-scanning .rover-scan-result { color: #9fe5d4; }
+body.rover-scanning .reticle .r-ring { border-color: rgba(140,233,213,.78); box-shadow: 0 0 22px rgba(140,233,213,.2); animation: rover-scan-reticle 1.3s ease-in-out infinite; }
+@keyframes rover-scan-reticle { 50% { transform: scale(1.18); opacity: .46; } }
+body.rover-active #card { opacity: 0; pointer-events: none; transform: translateX(-14px); }
 body.rover-active #hintbar { top: clamp(18px, 3vh, 32px); bottom: auto; }
 body.rover-active #terrainBadge { left: clamp(18px, 2.5vw, 38px); bottom: clamp(22px, 4vh, 38px); }
 body.ground:not(.rover-active) #hintbar { bottom: clamp(238px, 30vh, 270px); }
@@ -2096,6 +2111,9 @@ body.ground:not(.rover-active) #hintbar { bottom: clamp(238px, 30vh, 270px); }
   .rover-brand small { font-size: 7px; letter-spacing: .1em; }
   .rover-brand strong { font-size: 12px; }
   .rover-mode-btn { padding: 7px 8px; font-size: 9px; }
+  .rover-actions { margin-top: 8px; }
+  .rover-actions button { padding: 7px 8px; font-size: 8px; }
+  .rover-scan-result { margin-top: 6px; font-size: 7px; }
   body.rover-active #hintbar { top: 9px; bottom: auto; max-width: calc(100vw - 24px); padding: 7px 10px; font-size: 9px; }
   body.rover-active #terrainBadge { top: 118px; bottom: auto; left: 12px; max-width: 190px; padding: 7px 9px; }
   body.rover-active #terrainBadge span { display: none; }
@@ -2104,6 +2122,7 @@ body.ground:not(.rover-active) #hintbar { bottom: clamp(238px, 30vh, 270px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .rover-online::before { animation: none; }
+  body.rover-scanning .reticle .r-ring { animation: none; }
 }
 
 /* ---------- 星图导航与 3D 镜头 ---------- */
