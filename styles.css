@@ -2463,3 +2463,20 @@ body.ground:not(.rover-active) #hintbar { bottom: clamp(238px, 30vh, 270px); }
 .fallback-cta, .fallback-retry { display: inline-flex; align-items: center; gap: 8px; margin: 0 12px 10px 0; padding: 12px 16px; border-radius: 9px; text-decoration: none; font-size: 13px; }
 .fallback-cta { background: #f0c987; color: #251b10; font-weight: 650; }
 .fallback-retry { color: #e8e2d6; border: 1px solid rgba(190, 210, 240, .25); }
+
+
+/* 低干扰星图标注：可点击性仍由原来的星图导航 / 行星命中逻辑负责。 */
+.orbit-labels { position: fixed; inset: 0; z-index: 18; pointer-events: none; overflow: hidden; }
+.orbit-label { position: absolute; top: 0; left: 0; width: 56px; height: 18px;
+  display: flex; align-items: center; gap: 5px; padding: 2px 4px;
+  color: #e8eef7; font: 10.5px/1 system-ui, "Microsoft YaHei", sans-serif;
+  letter-spacing: .07em; white-space: nowrap; border-radius: 5px;
+  background: linear-gradient(90deg, rgba(7, 13, 25, .84), rgba(7, 13, 25, .18));
+  text-shadow: 0 1px 4px #000; }
+.orbit-label::before { content: ""; width: 4px; height: 4px; border-radius: 50%; flex: 0 0 4px;
+  background: var(--planet-color); box-shadow: 0 0 8px var(--planet-color); }
+.orbit-label.is-hot { color: #fff6db; background: rgba(25, 23, 24, .82); }
+.planet-dock-foot span, .planet-dock-foot em { white-space: normal; line-height: 1.35; }
+@media (max-width: 599px) {
+  .orbit-label { width: 43px; font-size: 9px; padding: 2px 3px; gap: 3px; }
+}

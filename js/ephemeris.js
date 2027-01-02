@@ -6,8 +6,8 @@
    在 1800–2050 年区间有效，黄经误差在角分到 1° 量级。
    参考历元 J2000.0（JD 2451545.0），坐标系为 J2000 黄道。
 
-   这里只算"方向"：行星相对太阳的日心黄道位置（AU）。
-   画面里的轨道半径仍压缩（否则内行星挤成一团），但**方位角是真的**。
+   计算日心黄道三维坐标（AU）及同一组根数上的椭圆轨迹。
+   展示层仅按各行星半长轴压缩尺度；偏心率、轨道面方向和相位保留。
    ============================================================ */
 
 const J2000 = 2451545.0;
@@ -98,13 +98,10 @@ function solveKepler(M, e) {
   return E;
 }
 
-/**
- * 某颗行星在给定儒略日的日心黄道坐标（AU，J2000 黄道面）。
- * @returns {{x:number,y:number,z:number,lon:number,r:number}}
- */
-export function heliocentric(key, jd) {
+/** 某一历元的开普勒轨道根数（a: AU，角度: 弧度）。 */
+export function orbitalElements(key, jd) {
   const el = ELEMENTS[key];
-  if (!el) return null;
+  if (!el || !Number.isFinite(jd)) return null;
   const T = (jd - J2000) / 36525;
   const [base, rate] = el;
   const a = base[0] + rate[0] * T;
@@ -113,34 +110,42 @@ export function heliocentric(key, jd) {
   const L = (base[3] + rate[3] * T) * DEG;
   const peri = (base[4] + rate[4] * T) * DEG;
   const node = (base[5] + rate[5] * T) * DEG;
+  return { a, e, I, L, peri, node };
+}
 
-  const M = L - peri;
-  const E = solveKepler(M, e);
-
-  // 轨道平面内坐标
-  const xp = a * (Math.cos(E) - e);
-  const yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
-
-  const w = peri - node;
-  const cw = Math.cos(w);
-  const sw = Math.sin(w);
-  const cO = Math.cos(node);
-  const sO = Math.sin(node);
-  const cI = Math.cos(I);
-  const sI = Math.sin(I);
-
-  // 转到黄道坐标系
+/** E 为偏近点角；原点始终是太阳（椭圆的一个焦点）。 */
+export function positionAtE(el, E, a = el.a) {
+  const xp = a * (Math.cos(E) - el.e);
+  const yp = a * Math.sqrt(1 - el.e * el.e) * Math.sin(E);
+  const w = el.peri - el.node;
+  const cw = Math.cos(w), sw = Math.sin(w);
+  const cO = Math.cos(el.node), sO = Math.sin(el.node);
+  const cI = Math.cos(el.I), sI = Math.sin(el.I);
   const x = (cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp;
   const y = (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp;
   const z = sw * sI * xp + cw * sI * yp;
+  return { x, y, z, r: Math.hypot(x, y, z), lon: Math.atan2(y, x) };
+}
 
-  return {
-    x,
-    y,
-    z,
-    r: Math.hypot(x, y, z),
-    lon: Math.atan2(y, x), // 黄经（弧度）
-  };
+/** 某颗行星在给定儒略日的日心黄道坐标（AU，J2000 黄道面）。 */
+export function heliocentric(key, jd) {
+  const el = orbitalElements(key, jd);
+  if (!el) return null;
+  return positionAtE(el, solveKepler(el.L - el.peri, el.e));
+}
+
+/** 展示层统一缩放半长轴，不归一化瞬时半径，因此保留椭圆形状。 */
+export function displayPosition(key, jd, displayA) {
+  const el = orbitalElements(key, jd);
+  return el ? positionAtE(el, solveKepler(el.L - el.peri, el.e), displayA) : null;
+}
+
+/** 同一历元、同一展示半长轴采样出的封闭轨迹。 */
+export function displayOrbit(key, jd, displayA, segments = 256) {
+  const el = orbitalElements(key, jd);
+  if (!el) return [];
+  return Array.from({ length: segments + 1 }, (_, i) =>
+    positionAtE(el, (i / segments) * Math.PI * 2, displayA));
 }
 
 /** 地球在给定儒略日的日心位置（用于季节与昼夜） */

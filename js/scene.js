@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { pixelRatioFor } from './quality.js';
 import { createPlanetMaterial } from './planetmat.js';
-import { jdFromDate, heliocentric } from './ephemeris.js';
+import { jdFromDate, displayPosition, displayOrbit } from './ephemeris.js';
+import { ORBITS, orbitA, scenePoint, overviewFraming } from './orbit-layout.js';
 
 /* ============================================================
-   土星 · 手势演示 —— 3D 场景
-   星空、太阳、示意轨道、八大行星（示意大小/颜色）
-   只有土星可操作；其余行星仅展示。
+   ORBIT · 太阳系主场景
+   星空、太阳、八大行星与真实椭圆轨道（距离与行星大小为示意）。
    ============================================================ */
 
 export const CONFIG = {
@@ -17,12 +17,10 @@ export const CONFIG = {
   duration: 0.9,        // 走完一级用的秒数
 };
 
-/* 太阳系布局：半径、大小、颜色都是示意值，不是真实比例。
-   土星放在第 6 条轨道（9.0），和 homePos 里的 9.0 对应。
+/* 太阳系布局：展示半长轴、大小和颜色是示意比例，形状保留真实偏心率。
    tilt = 自转轴倾角（弧度），按真实值给：天王星几乎躺着转，金星是倒着转的。
    radiusKm = 真实半径，用来算「真实大小」模式下的比例（太阳半径 = 1）。 */
-const ORBIT_RADII = [2.2, 3.1, 4.1, 5.2, 6.5, 9.0, 10.8, 12.6];
-const SATURN_ORBIT_INDEX = 5;
+
 const SUN_RADIUS_KM = 696000;
 
 /* 「真实大小」模式：
@@ -35,13 +33,13 @@ const SATURN_RADIUS_KM = 58232;
 const TRUE_SIZE_FLOOR = 0.036;
 
 const PLANETS = [
-  { key: 'mercury', r: 2.2, size: 0.26, radiusKm: 2439.7, color: '#8f877d', kind: 'rock', angle: 0.5, spin: 0.05, tilt: 0.001 , periodDays: 88.0 },
-  { key: 'venus', r: 3.1, size: 0.40, radiusKm: 6051.8, color: '#d7b98a', kind: 'venus', angle: 2.1, spin: 0.02, tilt: 3.09 , periodDays: 224.7 },
-  { key: 'earth', r: 4.1, size: 0.42, radiusKm: 6371, color: '#1e4f8f', kind: 'earth', angle: 3.6, spin: 0.12, tilt: 0.41 , periodDays: 365.25 },
-  { key: 'mars', r: 5.2, size: 0.32, radiusKm: 3389.5, color: '#a9502f', kind: 'mars', angle: 5.1, spin: 0.11, tilt: 0.44 , periodDays: 687.0 },
-  { key: 'jupiter', r: 6.5, size: 0.92, radiusKm: 69911, color: '#c9a06a', kind: 'bands', angle: 1.0, spin: 0.10, tilt: 0.05 , periodDays: 4332.6 },
-  { key: 'uranus', r: 10.8, size: 0.58, radiusKm: 25362, color: '#9fd6d6', kind: 'ice', angle: 4.2, spin: 0.06, tilt: 1.71 , periodDays: 30687 },
-  { key: 'neptune', r: 12.6, size: 0.56, radiusKm: 24622, color: '#3f63c4', kind: 'ice', angle: 0.9, spin: 0.06, tilt: 0.49 , periodDays: 60190 },
+  { key: 'mercury', r: orbitA('mercury'), size: 0.32, radiusKm: 2439.7, color: '#8f877d', kind: 'rock', angle: 0.5, spin: 0.05, tilt: 0.001 , periodDays: 88.0 },
+  { key: 'venus', r: orbitA('venus'), size: 0.47, radiusKm: 6051.8, color: '#d7b98a', kind: 'venus', angle: 2.1, spin: 0.02, tilt: 3.09 , periodDays: 224.7 },
+  { key: 'earth', r: orbitA('earth'), size: 0.51, radiusKm: 6371, color: '#1e4f8f', kind: 'earth', angle: 3.6, spin: 0.12, tilt: 0.41 , periodDays: 365.25 },
+  { key: 'mars', r: orbitA('mars'), size: 0.40, radiusKm: 3389.5, color: '#a9502f', kind: 'mars', angle: 5.1, spin: 0.11, tilt: 0.44 , periodDays: 687.0 },
+  { key: 'jupiter', r: orbitA('jupiter'), size: 1.04, radiusKm: 69911, color: '#c9a06a', kind: 'bands', angle: 1.0, spin: 0.10, tilt: 0.05 , periodDays: 4332.6 },
+  { key: 'uranus', r: orbitA('uranus'), size: 0.66, radiusKm: 25362, color: '#9fd6d6', kind: 'ice', angle: 4.2, spin: 0.06, tilt: 1.71 , periodDays: 30687 },
+  { key: 'neptune', r: orbitA('neptune'), size: 0.65, radiusKm: 24622, color: '#3f63c4', kind: 'ice', angle: 0.9, spin: 0.06, tilt: 0.49 , periodDays: 60190 },
 ];
 
 const DEG = Math.PI / 180;
@@ -64,13 +62,12 @@ function easeInOutCubic(x) {
 
 const clamp255 = (v) => (v < 0 ? 0 : v > 255 ? 255 : v | 0);
 
-function circleGeometry(r, seg = 256) {
-  const pts = [];
-  for (let i = 0; i <= seg; i++) {
-    const a = (i / seg) * Math.PI * 2;
-    pts.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
-  }
-  return new THREE.BufferGeometry().setFromPoints(pts);
+const ORBIT_SEGMENTS = 256;
+function writeOrbitGeometry(geometry, key, a, jd) {
+  const points = displayOrbit(key, jd, a, ORBIT_SEGMENTS);
+  const attribute = geometry.getAttribute('position');
+  for (let i = 0; i < points.length; i++) attribute.setXYZ(i, ...scenePoint(points[i]));
+  attribute.needsUpdate = true;
 }
 
 /* ---------------- 程序化贴图 ---------------- */
@@ -233,6 +230,51 @@ function makeGlowTexture() {
   return tex;
 }
 
+/* 局部薄大气散射球壳：夜侧保留极淡轮廓，晨昏边缘随太阳方向移动。 */
+const atmosphereGeometry = new THREE.SphereGeometry(1, 48, 32);
+function makeAtmosphere(radius, color, thickness, strength) {
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+      uOpacity: { value: 1 },
+      uStrength: { value: strength },
+    },
+    vertexShader: `
+      varying vec3 vNormalW, vWorld;
+      void main() {
+        vec4 world = modelMatrix * vec4(position, 1.0);
+        vWorld = world.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vNormalW, vWorld;
+      uniform vec3 uColor, uSunDir;
+      uniform float uOpacity, uStrength;
+      void main() {
+        vec3 n = normalize(vNormalW);
+        vec3 v = normalize(cameraPosition - vWorld);
+        float rim = pow(1.0 - abs(dot(n, v)), 2.4);
+        float day = smoothstep(-0.30, 0.58, dot(n, normalize(uSunDir)));
+        float alpha = rim * (0.10 + 0.90 * day) * uOpacity * uStrength;
+        gl_FragColor = vec4(uColor, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    side: THREE.BackSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const shell = new THREE.Mesh(atmosphereGeometry, material);
+  shell.scale.setScalar(radius * (1 + thickness));
+  shell.renderOrder = 1;
+  return shell;
+}
+
 /* ---------------- 场景 ---------------- */
 
 export class SpaceScene {
@@ -257,22 +299,23 @@ export class SpaceScene {
     this.orbitAngle = 0;
     // 竖屏需要拉远镜头，才不会只看到太阳和内行星；横屏仍保持电影式近景构图。
     this.portraitFrame = window.innerWidth / Math.max(1, window.innerHeight) < 0.82;
-    this.defaultOrbitRadius = this.portraitFrame ? 72 : 19.0;
-    this.defaultOrbitHeight = this.portraitFrame ? 31.1 : 8.2;
+    const framing = overviewFraming(window.innerWidth / Math.max(1, window.innerHeight), CONFIG.fov);
+    this.defaultOrbitRadius = framing.radius;
+    this.defaultOrbitHeight = framing.height;
     this.orbitRadius = this.defaultOrbitRadius;
     this.orbitHeight = this.defaultOrbitHeight;
     this.orbitAutoFraming = true;
     // 镜头保持不动：自动公转会让土星在屏幕上漂移、时而贴近镜头变成一堵墙，
     // 用手去瞄一个会跑的目标基本不可能
     this.orbitSpeed = 0;
-    this.lookAtPoint = new THREE.Vector3(1.0, 0, -2.2);
+    this.lookAtPoint = new THREE.Vector3(0, 0, 0);
 
     // 土星起始位置（正好落在示意轨道上）；这个角度会随时间慢慢增大，让行星真的绕起来
     this.planetTheta = 2.2;
     this.homePos = new THREE.Vector3(
-      Math.sin(this.planetTheta) * 9.0,
+      Math.sin(this.planetTheta) * orbitA('saturn'),
       0,
-      Math.cos(this.planetTheta) * 9.0
+      Math.cos(this.planetTheta) * orbitA('saturn')
     );
     // 7 分钟一圈：慢到能瞄准，又不至于看不出在动
     this.planetOrbitSpeed = 0.015;
@@ -282,8 +325,9 @@ export class SpaceScene {
     this.paused = false;
     this.simDays = 0;
     /* 真实星历的起点：今天。simDays 是相对今天的偏移天数，
-       行星方位角由 js/ephemeris.js 按 JPL 轨道根数算出，不再用美术摆的角度。 */
+       行星三维位置由 js/ephemeris.js 按 JPL 轨道根数算出，不再用美术摆的角度。 */
     this.baseJd = jdFromDate(new Date());
+    this.homePos.set(...scenePoint(displayPosition('saturn', this.baseJd, orbitA('saturn'))));
     // 自转：约 40 秒一圈，近景时云带明显在流
     this.spinSpeed = 0.24;
     this.starMats = [];
@@ -639,10 +683,10 @@ export class SpaceScene {
         depthWrite: false,
         // 必须参与深度测试，否则光晕会盖在被挡住的行星上面
         depthTest: true,
-        opacity: 0.9,
+        opacity: 0.68,
       })
     );
-    this.sunGlow.scale.setScalar(10.5);
+    this.sunGlow.scale.setScalar(6.2);
     this.sunGlow.renderOrder = -1;
     this.scene.add(this.sunGlow);
 
@@ -662,18 +706,27 @@ export class SpaceScene {
   _buildOrbits() {
     this.ringMats = [];
     this.ringGroup = new THREE.Group();
-    ORBIT_RADII.forEach((r, i) => {
-      const isSaturn = i === SATURN_ORBIT_INDEX;
-      const mat = new THREE.LineBasicMaterial({
-        color: isSaturn ? 0x86aada : 0x36507a,
-        transparent: true,
-        opacity: isSaturn ? 0.55 : 0.22,
-        depthWrite: false,
-      });
-      this.ringMats.push({ mat, base: mat.opacity });
-      this.ringGroup.add(new THREE.Line(circleGeometry(r), mat));
+    this.orbitEpoch = this.baseJd;
+    ORBITS.forEach(({ key, a, color, opacity }) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(
+        new Float32Array((ORBIT_SEGMENTS + 1) * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      writeOrbitGeometry(geometry, key, a, this.orbitEpoch);
+      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+      const line = new THREE.Line(geometry, mat);
+      line.frustumCulled = false;
+      this.ringMats.push({ mat, base: opacity, geometry, key, a });
+      this.ringGroup.add(line);
     });
     this.scene.add(this.ringGroup);
+  }
+
+  /* JPL 根数随历元缓慢变化。每七个模拟日刷新顶点，滑动日期也会同步刷新；
+     当前瞬时位置始终同一组公式，而不是投影到固定圆上。 */
+  _syncOrbitPaths(jd) {
+    if (Math.abs(jd - this.orbitEpoch) < 7) return;
+    this.orbitEpoch = jd;
+    for (const orbit of this.ringMats) writeOrbitGeometry(orbit.geometry, orbit.key, orbit.a, jd);
   }
 
   /* 主小行星带：在火星与木星之间用稀疏的暖色岩块勾出真实的空间层次。
@@ -690,7 +743,7 @@ export class SpaceScene {
     for (let i = 0; i < count; i++) {
       const a = rnd() * Math.PI * 2;
       // 轨道做成有宽度的带，颗粒略微离开黄道面，避免像一条完美平面线。
-      const r = 5.55 + Math.pow(rnd(), 0.82) * 0.62;
+      const r = 6.9 + Math.pow(rnd(), 0.82) * 0.65;
       const y = (rnd() - 0.5) * 0.44 + Math.sin(a * 3.0 + rnd() * 0.8) * 0.035;
       positions[i * 3] = Math.cos(a) * r;
       positions[i * 3 + 1] = y;
@@ -705,11 +758,11 @@ export class SpaceScene {
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const material = new THREE.PointsMaterial({
-      size: 0.045,
+      size: 0.038,
       sizeAttenuation: true,
       vertexColors: true,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.52,
       depthWrite: false,
     });
     this.asteroidBelt = new THREE.Points(geometry, material);
@@ -722,9 +775,9 @@ export class SpaceScene {
     this.saturnGroup = new THREE.Group();
     this.saturnGroup.position.copy(this.homePos);
     // 整体放大一点：目标是靠手去指的，太小了根本瞄不准
-    this.saturnGroup.scale.setScalar(1.25);
+    this.saturnGroup.scale.setScalar(1.18);
     // 夸张一点的自转轴倾角，让光环张开成好看的椭圆（真实值 26.7°，正侧视角度下几乎成一条线）
-    this.saturnGroup.rotation.set(-0.62, 0, 0.28);
+    this.saturnGroup.rotation.set(-0.466, 0, 0.16);
 
     this.planet = new THREE.Mesh(
       new THREE.SphereGeometry(CONFIG.saturnRadius, 96, 64),
@@ -735,9 +788,19 @@ export class SpaceScene {
       })
     );
     this.planet.scale.set(1, 0.9, 1); // 扁率
+    const loader = new THREE.TextureLoader();
+    loader.load(new URL('../vendor/planets/saturn.jpg', import.meta.url).href, tex => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      const previous = this.planet.material.map;
+      this.planet.material.map = tex;
+      this.planet.material.needsUpdate = true;
+      previous?.dispose();
+    }, undefined, () => { /* 本地贴图失败时保留程序化云带 */ });
 
-    const inner = 1.14;
-    const outer = 1.9;
+    const inner = CONFIG.saturnRadius * 1.24;
+    const outer = CONFIG.saturnRadius * 2.35;
     this.rings = new THREE.Mesh(
       new THREE.RingGeometry(inner, outer, 240, 1),
       new THREE.MeshBasicMaterial({
@@ -750,20 +813,25 @@ export class SpaceScene {
     );
     this.rings.rotation.x = -Math.PI / 2;
     this.rings.renderOrder = 2;
+    // Solar System Scope 的径向透明度贴图（与已有供应商资源相同）。
+    // 加载成功后才从旧的平面 UV 改为径向 UV，避免破坏离线回退。
+    loader.load(new URL('../vendor/planets/saturn_ring_alpha.png', import.meta.url).href, tex => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const pos = this.rings.geometry.getAttribute('position');
+      const uv = this.rings.geometry.getAttribute('uv');
+      for (let i = 0; i < pos.count; i++) {
+        const r = Math.hypot(pos.getX(i), pos.getY(i));
+        uv.setXY(i, Math.max(0, Math.min(1, (r - inner) / (outer - inner))), 0.5);
+      }
+      uv.needsUpdate = true;
+      const previous = this.rings.material.map;
+      this.rings.material.map = tex;
+      this.rings.material.needsUpdate = true;
+      previous?.dispose();
+    }, undefined, () => { /* 保留原有程序化环纹 */ });
 
-    // 一圈极淡的大气散射光晕，远看更"有厚度"
-    this.halo = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: makeGlowTexture(),
-        color: 0xd8c39a,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        opacity: 0.16,
-      })
-    );
-    this.halo.scale.setScalar(CONFIG.saturnRadius * 5.2);
-
+    this.halo = makeAtmosphere(CONFIG.saturnRadius, '#e9cda3', 0.025, 0.28);
+    this.halo.scale.y *= 0.90;
     this.saturnGroup.add(this.planet, this.rings, this.halo);
     this.scene.add(this.saturnGroup);
   }
@@ -788,7 +856,7 @@ export class SpaceScene {
           23.439281 * (Math.PI / 180)
         );
       }
-      holder.position.set(Math.sin(def.angle) * def.r, 0, Math.cos(def.angle) * def.r);
+      holder.position.set(...scenePoint(displayPosition(def.key, this.baseJd, def.r)));
 
       const mat = createPlanetMaterial(def, {
         // 太阳在原点：每颗行星的受光方向就是"从自己指向太阳"
@@ -797,22 +865,19 @@ export class SpaceScene {
       const mesh = new THREE.Mesh(new THREE.SphereGeometry(def.size, 96, 64), mat);
       holder.add(mesh);
 
-      // 一圈很淡的大气光晕（土星同款做法），让行星边缘不至于生硬
-      const haloMat = new THREE.SpriteMaterial({
-        map: makeGlowTexture(),
-        color: def.color,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        opacity: 0.1,
-      });
-      const halo = new THREE.Sprite(haloMat);
-      halo.scale.setScalar(def.size * 3.4);
-      holder.add(halo);
+      // 有大气的行星以薄球壳做迎光侧临边散射，不用盖住画面的发光精灵。
+      // 水星几乎无大气，不人为给它画一圈光晕。
+      const atmosphere = ({
+        venus: ['#f3d9aa', .035, .32], earth: ['#6fb9ff', .045, .55],
+        mars: ['#eaaa78', .018, .19], jupiter: ['#e9c5a6', .026, .29],
+        uranus: ['#8be1e1', .035, .35], neptune: ['#669cff', .036, .36],
+      })[def.key];
+      const halo = atmosphere ? makeAtmosphere(def.size, ...atmosphere) : null;
+      if (halo) holder.add(halo);
 
       this.planetsGroup.add(holder);
       this.planetMats.push(mat);
-      this.planetHalos.push(haloMat);
+      this.planetHalos.push(halo?.material ?? null);
 
       this.planets.push({
         holder,
@@ -868,7 +933,7 @@ export class SpaceScene {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.anisotropy = 4;
+        tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
         tex.needsUpdate = true;
         pl.mat.uniforms.uAlbedo.value = tex;
         pl.mat.uniforms.uHasAlbedo.value = 1;
@@ -922,6 +987,7 @@ export class SpaceScene {
   /** 把过渡进度落到每颗行星（缩放挂在 holder 上，球体和光晕一起变） */
   _applyPlanetScale() {
     const m = this.scaleMixEased;
+    this.saturnGroup.scale.setScalar(1.18 + (1 - 1.18) * m);
     for (const pl of this.planets) {
       pl.holder.scale.setScalar((pl.size + (pl.trueSize - pl.size) * m) / pl.size);
     }
@@ -1001,24 +1067,19 @@ export class SpaceScene {
     }
 
     if (this.p <= 0.0001) {
-      // 太阳系视角：位置由真实星历决定（轨道半径仍压缩，方位角是真的）
+      // 太阳系视角：位置按 JPL 星历计算，轨道半长轴为展示用压缩尺度
       const slow = this.hover ? 0.08 : 1;
       // 时间轴：按真实周期推进（地球 365.25 天、土星 29.46 年）
       const simDays = this.paused ? 0 : dt * this.timeScale * 365.25;
       this.simDays += simDays * slow;
 
-      /* 真实星历：JPL 近似轨道根数 + 开普勒方程，1800–2050 年有效。
-         画面里的半径仍是压缩过的（否则内行星挤成一团），但方位角与相位是真的：
-         时间轴拖到冲日那天，土星、地球、太阳会排成一条线。 */
+      // 位置与线条使用同一组开普勒根数，太阳在焦点，保留真实偏心率与轨道倾角。
       const jd = this.baseJd + this.simDays;
-      const sat = heliocentric('saturn', jd);
+      this._syncOrbitPaths(jd);
+      const sat = displayPosition('saturn', jd, orbitA('saturn'));
       if (sat) {
         this.planetTheta = Math.atan2(sat.x, sat.y);
-        this.homePos.set(
-          (sat.x / sat.r) * 9.0,
-          0,
-          (sat.y / sat.r) * 9.0
-        );
+        this.homePos.set(...scenePoint(sat));
       }
       this._applyOrbitCamera();
       this.saturnGroup.position.copy(this.homePos);
@@ -1026,15 +1087,10 @@ export class SpaceScene {
       // 自转跟着时间轴一起加快，但限幅：再快就成频闪了
       const spinK = Math.min(6, 1 + this.timeScale * 20);
       for (const pl of this.planets) {
-        const eph = heliocentric(pl.key, jd);
+        const eph = displayPosition(pl.key, jd, pl.r);
         if (eph) {
-          // 黄道坐标 (x, y) → 场景地平坐标 (x, z)
           pl.angle = Math.atan2(eph.x, eph.y);
-          pl.holder.position.set(
-            (eph.x / eph.r) * pl.r,
-            0,
-            (eph.y / eph.r) * pl.r
-          );
+          pl.holder.position.set(...scenePoint(eph));
           // 受光方向随位置更新（否则拖时间轴后行星还是按旧方向打光）
           pl.mat.uniforms.uSunDir.value.copy(pl.holder.position).normalize().negate();
         }
@@ -1111,7 +1167,7 @@ export class SpaceScene {
       o.mat.opacity = o.base * (1 - dim * 0.88);
     }
     this.asteroidBelt.rotation.y += dt * 0.0015;
-    this.asteroidBelt.material.opacity = 0.68 * (1 - dim * 0.92);
+    this.asteroidBelt.material.opacity = 0.52 * (1 - dim * 0.92);
 
     // 选中之后，其他行星淡出，别和选中的那颗抢画面
     const planetFade = Math.max(0, 1 - dim * 2.4);
@@ -1121,11 +1177,14 @@ export class SpaceScene {
       const f = pl.key === this.selectId ? 1 : planetFade;
       if (pl.mat.uniforms && pl.mat.uniforms.uFade) pl.mat.uniforms.uFade.value = f;
       else pl.mat.opacity = f;
+      if (pl.mat.uniforms?.uTime) pl.mat.uniforms.uTime.value = tNow;
     }
     for (let i = 0; i < this.planetHalos.length; i++) {
       const pl = this.planets[i];
-      const f = pl.key === this.selectId ? 1 : planetFade;
-      this.planetHalos[i].opacity = (0.1 + 0.16 * this.scaleMixEased) * f;
+      const mat = this.planetHalos[i];
+      if (!mat) continue;
+      mat.uniforms.uOpacity.value = pl.key === this.selectId ? 1 : planetFade;
+      mat.uniforms.uSunDir.value.copy(pl.mat.uniforms.uSunDir.value);
     }
     // 太阳在示意尺度下离土星太近，凑近看会变成一堵墙，所以整段淡出
     const sunFade = Math.max(0, 1 - dim * 1.15);
@@ -1134,7 +1193,7 @@ export class SpaceScene {
       this.sunMat.uniforms.uTime.value = tNow;
     }
     this.sunGlow.material.opacity =
-      0.9 * Math.max(0, 1 - dim * 1.1) * (0.94 + 0.06 * Math.sin(tNow * 1.1));
+      0.68 * Math.max(0, 1 - dim * 1.1) * (0.94 + 0.06 * Math.sin(tNow * 1.1));
     this.sun.visible = sunFade > 0.004;
     this.sunGlow.visible = this.sunGlow.material.opacity > 0.004;
 
@@ -1149,7 +1208,8 @@ export class SpaceScene {
     this.fillLight.target.updateMatrixWorld();
     this.fillLight.intensity = 1.25 * dim;
 
-    this.halo.material.opacity = 0.16 + 0.1 * dim + 0.012 * Math.sin(tNow * 0.8);
+    this.halo.material.uniforms.uSunDir.value.copy(this.saturnGroup.position).normalize().negate();
+    this.halo.material.uniforms.uOpacity.value = this.selectId === 'saturn' ? 1 : planetFade;
 
     if (!this.skipRender) this.render();
   }
@@ -1176,7 +1236,7 @@ export class SpaceScene {
       x: (ndc.x * 0.5 + 0.5) * w,
       y: (-ndc.y * 0.5 + 0.5) * h,
       radiusPx,
-      visible: ndc.z < 1,
+      visible: ndc.z >= -1 && ndc.z < 1,
     };
   }
 
@@ -1230,7 +1290,7 @@ export class SpaceScene {
       x: (ndc.x * 0.5 + 0.5) * w,
       y: (-ndc.y * 0.5 + 0.5) * h,
       radiusPx,
-      visible: ndc.z < 1,
+      visible: ndc.z >= -1 && ndc.z < 1,
     };
   }
 
@@ -1252,16 +1312,14 @@ export class SpaceScene {
   resize() {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
-    const portrait = w / Math.max(1, h) < 0.82;
-    if (portrait !== this.portraitFrame) {
-      this.portraitFrame = portrait;
-      this.defaultOrbitRadius = portrait ? 72 : 19.0;
-      this.defaultOrbitHeight = portrait ? 31.1 : 8.2;
-      if (this.orbitAutoFraming) {
-        this.orbitRadius = this.defaultOrbitRadius;
-        this.orbitHeight = this.defaultOrbitHeight;
-        this._applyOrbitCamera();
-      }
+    this.portraitFrame = w / Math.max(1, h) < 0.82;
+    const framing = overviewFraming(w / Math.max(1, h), CONFIG.fov);
+    this.defaultOrbitRadius = framing.radius;
+    this.defaultOrbitHeight = framing.height;
+    if (this.orbitAutoFraming) {
+      this.orbitRadius = this.defaultOrbitRadius;
+      this.orbitHeight = this.defaultOrbitHeight;
+      this._applyOrbitCamera();
     }
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;

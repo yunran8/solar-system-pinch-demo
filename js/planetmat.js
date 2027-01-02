@@ -150,28 +150,28 @@ const FRAG = /* glsl */ `
     }
 
     // 昼夜：晨昏线柔一点，夜面留一层很弱的"星空补光"，否则半边全黑像贴片
-    float day = smoothstep(-0.16, 0.34, ndl);
-    vec3 ambient = vec3(0.055, 0.065, 0.095) * (0.35 + 0.65 * mu);
+    float day = smoothstep(-0.07, 0.20, ndl);
+    vec3 ambient = vec3(0.075, 0.085, 0.115) * (0.38 + 0.62 * mu);
     vec3 col = albedo * (uSunCol * max(ndl, 0.0) * 1.55 + ambient);
 
     // 临边变暗：球面上越靠边，视线穿过的大气/表面越斜
-    float limb = mix(0.55, 1.0, pow(mu, 0.55));
+    float limb = mix(0.52, 1.0, pow(mu, 0.58));
     col *= limb;
 
     // 迎光边缘的薄光
-    col += uSunCol * pow(1.0 - mu, 3.0) * day * 0.22 * (uStyle > 1.5 ? 0.5 : 1.0);
+    col += uSunCol * pow(1.0 - mu, 3.0) * day * 0.075;
 
     // 海洋高光
     col += uSunCol * spec * day;
 
     // 夜面留一点点
-    col = mix(col * 0.21, col, day);
+    col = mix(col * 0.40, col, day);
 
     /* 视向补光：太阳系视角是"从外往内看"，内行星（水星、金星）永远只露夜面，
        不补这一层它们就是两个纯黑的圆点——在概述层根本看不见，更点不到。
        只落在夜面上，且按视角衰减，所以不会把晨昏线洗掉。 */
     float viewFill = pow(clamp(dot(n, V), 0.0, 1.0), 1.6);
-    col += albedo * vec3(0.82, 0.88, 1.0) * viewFill * 0.22 * (1.0 - day);
+    col += albedo * vec3(0.82, 0.88, 1.0) * viewFill * 0.44 * (1.0 - day);
 
     gl_FragColor = vec4(col, alpha * uFade);
     #include <tonemapping_fragment>
@@ -262,7 +262,7 @@ export function createPlanetMaterial(def, opts = {}) {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uSunDir: { value: sun },
-      uSunCol: { value: new THREE.Color('#fff4e2') },
+      uSunCol: { value: new THREE.Color('#fff7ed') },
       uColA: { value: colA },
       uColB: { value: colB },
       uColC: { value: colC },

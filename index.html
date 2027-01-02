@@ -112,8 +112,9 @@
     <b id="planetProgress">已探索 0 / 8</b>
   </div>
   <div id="planetDockItems" class="planet-dock-items"></div>
-  <div class="planet-dock-foot"><b>ASTEROID BELT</b><span>火星与木星之间</span><em>拖动环视 · 滚轮 / 双指缩放</em></div>
+  <div class="planet-dock-foot"><b>KEPLER ORBITS</b><span>真实椭圆 · 太阳为焦点</span><em>轨道距离为示意 · 拖动环视</em></div>
 </nav>
+<div id="orbitLabels" class="orbit-labels" aria-hidden="true" hidden></div>
 
 <button id="mapBackBtn" class="map-back-btn" hidden type="button">← <span>返回太阳系星图</span><kbd>ESC</kbd></button>
 
@@ -332,7 +333,7 @@
     <button type="button" class="scale-opt on" data-scheme="schematic">示意</button>
     <button type="button" class="scale-opt" data-scheme="true">真实</button>
   </div>
-  <p class="scale-note" id="scaleNote">示意：行星大小做了夸张，轨道也是压缩的</p>
+  <p class="scale-note" id="scaleNote">大小与距离为示意；轨道偏心率和倾角按星历</p>
 </div>
 
 <!-- 左下：时间轴 + 分享/海报（只在太阳系视角有意义，切到别的层自动收起） -->

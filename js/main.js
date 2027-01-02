@@ -1,4 +1,5 @@
 import { SpaceScene, makeSaturnSurfaceCanvas } from './scene.js';
+import { clampElevation } from './orbit-layout.js';
 import { SurfaceScene } from './surface.js';
 import { CloudScene } from './clouds.js';
 import { BelowScene } from './below.js';
@@ -38,6 +39,7 @@ const els = {
   titleEn: $('viewEn'),
   titleblock: $('titleblock'),
   planetDock: $('planetDock'),
+  orbitLabels: $('orbitLabels'),
   planetDockItems: $('planetDockItems'),
   planetProgress: $('planetProgress'),
   mapBackBtn: $('mapBackBtn'),
@@ -444,11 +446,11 @@ function setHint(text) {
    示意：为了让小行星看得见，大小被夸张过。
    真实：八颗行星按真实半径（以土星为基准）画，水星太小托底放大了约四成；
          太阳比土星大 11.9 倍，真按比例会把内圈轨道吞掉，所以太阳仍是示意大小。
-   两种情况轨道都是压缩的示意轨道，不是真实距离。 */
+   两种情况轨道半长轴都压缩，偏心率和倾角保留真实值。 */
 
 const SCALE_NOTES = {
-  schematic: '示意：行星大小做了夸张，轨道也是压缩的',
-  true: '真实：以土星为基准，地球只有它的 1/9；太阳和轨道仍为示意，水星太小被放大约四成',
+  schematic: '大小与距离为示意；轨道偏心率和倾角按星历',
+  true: '行星按半径比例；太阳、轨道距离仍为示意，水星稍放大以便辨识',
 };
 
 function setScaleScheme(scheme) {
@@ -1434,6 +1436,61 @@ function buildPlanetDock() {
 }
 
 buildPlanetDock();
+
+/* 场景名称直接跟随每颗行星投影。名称不接收输入，且和已有导航共用数据；
+   自动选择位于行星旁、又不遮挡其他球体或名称的位置。 */
+const orbitLabelNodes = new Map();
+if (els.orbitLabels) {
+  for (const planet of PLANET_LIST) {
+    const label = document.createElement('span');
+    label.className = 'orbit-label';
+    label.textContent = planet.name;
+    label.style.setProperty('--planet-color', PLANET_COLORS[planet.id] ?? '#d9e4f7');
+    els.orbitLabels.append(label);
+    orbitLabelNodes.set(planet.id, label);
+  }
+}
+
+function syncOrbitLabels(show) {
+  if (!els.orbitLabels) return;
+  els.orbitLabels.hidden = !show;
+  if (!show) return;
+  const w = els.canvas.clientWidth, h = els.canvas.clientHeight;
+  const compact = w < 600;
+  const labelW = compact ? 43 : 56, labelH = 18;
+  const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x &&
+                                  a.y < b.y + b.h && a.y + a.h > b.y;
+  const projected = PLANET_LIST.map(planet => ({ planet, ...scene.projectBody(planet.id) }));
+  const occupied = projected.filter(p => p.visible).map(p => ({
+    id: p.planet.id, x: p.x - p.radiusPx - 2, y: p.y - p.radiusPx - 2,
+    w: p.radiusPx * 2 + 4, h: p.radiusPx * 2 + 4,
+  }));
+  const leftBound = compact ? 7 : 142;
+  const bottomBound = compact ? h - 137 : h - 36;
+  for (const p of projected) {
+    const node = orbitLabelNodes.get(p.planet.id);
+    if (!node) continue;
+    const radius = Math.max(3, p.radiusPx) + 6;
+    const candidates = [
+      { x: p.x + radius, y: p.y - labelH / 2 },
+      { x: p.x - labelW / 2, y: p.y + radius },
+      { x: p.x - labelW - radius, y: p.y - labelH / 2 },
+      { x: p.x - labelW / 2, y: p.y - radius - labelH },
+      { x: p.x + radius + 22, y: p.y + 18 },
+      { x: p.x - labelW - radius - 22, y: p.y - 18 },
+    ].map(rect => ({ ...rect, w: labelW, h: labelH }));
+    const rect = p.visible && Number.isFinite(p.x + p.y) && candidates.find(r =>
+      r.x >= leftBound && r.x + r.w <= w - 8 && r.y >= 65 && r.y + r.h <= bottomBound &&
+      !occupied.some(body => overlap(r, body))
+    );
+    node.hidden = !rect;
+    if (!rect) continue;
+    node.style.transform = `translate(${Math.round(rect.x)}px,${Math.round(rect.y)}px)`;
+    node.classList.toggle('is-hot', overPlanetId === p.planet.id);
+    occupied.push(rect);
+  }
+}
+
 
 /* 卡片只挂在「选中土星」这一级：选中 → 浮出，离开这一层 / 进卫星 → 收起。
    用 settledLevel 而不是 p，动画途中不会闪。 */
@@ -3449,7 +3506,8 @@ function isSceneControl(targetEl) {
 function orbitByDrag(dx, dy) {
   scene.orbitAutoFraming = false;
   scene.orbitAngle -= dx * 0.0042;
-  scene.orbitHeight = Math.max(4.2, Math.min(15.5, scene.orbitHeight + dy * 0.018));
+  const elevation = Math.atan2(scene.orbitHeight, scene.orbitRadius) + dy * 0.0025;
+  scene.orbitHeight = clampElevation(scene.orbitRadius * Math.tan(Math.max(0.1, Math.min(1.25, elevation))), scene.orbitRadius);
   scene._applyOrbitCamera();
 }
 
@@ -3459,7 +3517,7 @@ function zoomOrbit(multiplier) {
   const max = Math.max(34, scene.defaultOrbitRadius * 1.55);
   scene.orbitRadius = Math.max(12, Math.min(max, old * multiplier));
   const ratio = scene.orbitRadius / old;
-  scene.orbitHeight = Math.max(4.2, Math.min(15.5, scene.orbitHeight * ratio));
+  scene.orbitHeight = clampElevation(scene.orbitHeight * ratio, scene.orbitRadius);
   scene._applyOrbitCamera();
 }
 
@@ -4027,6 +4085,7 @@ function tick(now) {
 
   const hidePlanetDock = !started || mode === 'hand' || viewMode !== 'space' || lv !== 0 || scene.targetP !== 0;
   if (els.planetDock && els.planetDock.hidden !== hidePlanetDock) els.planetDock.hidden = hidePlanetDock;
+  syncOrbitLabels(!hidePlanetDock);
   const hideMapBack = !!activeFlight || (scene.targetP === 0 && viewMode === 'space' && lv === 0);
   if (els.mapBackBtn && els.mapBackBtn.hidden !== hideMapBack) els.mapBackBtn.hidden = hideMapBack;
 
