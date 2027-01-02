@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#04060c">
+<title>轻量探索 · ORBIT 太阳系探索计划</title>
+<style>
+:root{color-scheme:dark;--bg:#04060c;--gold:#f0c987;--ink:#f2f0eb;--muted:#a8afbd;--line:#313544}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 80% 0,#15233c 0,transparent 55%),var(--bg);color:var(--ink);font:16px/1.65 system-ui,-apple-system,"Microsoft YaHei",sans-serif}
+.wrap{max-width:1100px;margin:auto;padding:clamp(20px,5vw,60px)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{font:600 12px/1 system-ui;letter-spacing:.24em;color:var(--gold)}
+a{color:var(--gold);text-underline-offset:4px}
+a:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
+.hero{margin:54px 0 30px}
+.kicker{letter-spacing:.2em;color:var(--gold);font-size:12px;font-weight:600}
+h1{font-size:clamp(36px,6vw,64px);line-height:1.08;letter-spacing:-.045em;margin:14px 0 18px;font-weight:550}
+.hero p{max-width:650px;color:var(--muted);margin:0}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:26px 0 34px}
+nav a{font-size:13px;padding:8px 12px;border:1px solid var(--line);border-radius:999px;text-decoration:none;background:#111927}
+nav a:hover{border-color:var(--gold)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.card{position:relative;border:1px solid var(--line);background:linear-gradient(140deg,#152033,#0c1320);border-radius:16px;padding:24px;scroll-margin-top:18px}
+.card:target{border-color:var(--gold)}
+.cardhead{display:flex;justify-content:space-between;align-items:center;gap:20px}
+.number{color:var(--gold);font:600 11px/1.6 ui-monospace,monospace;letter-spacing:.15em}
+h2{font-size:28px;line-height:1.1;margin:6px 0 0;font-weight:550}
+.kind{font-size:12px;color:var(--muted);margin:6px 0}
+.planet{width:62px;height:62px;flex:0 0 62px;position:relative;border-radius:50%;background:radial-gradient(circle at 32% 30%,var(--light),var(--dark) 65%,#070b15 100%);box-shadow:inset -6px -6px 15px #0004,0 0 30px #f0c9870d}
+.saturn .planet::after{content:"";position:absolute;inset:24px -13px 23px;border:4px solid #c3ae8588;border-radius:50%;transform:rotate(-25deg)}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:14px 8px;border-top:1px solid var(--line);padding-top:14px;margin:20px 0 0}
+dt{font-size:11px;color:var(--muted)}dd{font-size:16px;margin:3px 0 0;color:var(--gold);font-variant-numeric:tabular-nums}
+.fact{color:var(--ink);font-size:14px;margin:15px 0 0}
+footer{margin:32px 0 0;border-top:1px solid var(--line);padding:18px 0 0;color:var(--muted);font-size:12px}
+@media(max-width:420px){.hero{margin-top:36px}.card{padding:20px}.planet{width:50px;height:50px;flex-basis:50px}.saturn .planet::after{inset:19px -9px 18px}}
+</style>
+</head>
+<body><div class="wrap">
+<header><span class="brand">◉ ORBIT · LIGHT MODE</span><a href="./">返回 3D 首页 ↗</a></header>
+<main>
+<section class="hero"><span class="kicker">08 PLANETS · 八大行星</span><h1>太阳系，<br>轻量探索。</h1><p>不需要摄像头、JavaScript 或 WebGL。沿着离太阳由近及远的顺序，认识八颗行星的距离、大小和科学特点。行星图标为艺术示意，大小比例不代表真实尺度。</p></section>
+<nav aria-label="选择行星">
+<a href="#mercury">01 水星</a><a href="#venus">02 金星</a><a href="#earth">03 地球</a><a href="#mars">04 火星</a><a href="#jupiter">05 木星</a><a href="#saturn">06 土星</a><a href="#uranus">07 天王星</a><a href="#neptune">08 海王星</a>
+</nav>
+<div class="grid">
+<article id="mercury" class="card mercury">
+<div class="cardhead"><div><span class="number">01 · MERCURY</span><h2>水星</h2><p class="kind">类地行星</p></div><span class="planet" aria-hidden="true" style="--light:#b6aaa0;--dark:#524a43"></span></div>
+<dl><div><dt>距太阳（约）</dt><dd>5,790 万 km</dd></div><div><dt>赤道直径</dt><dd>4,879 km</dd></div><div><dt>公转周期</dt><dd>88 天</dd></div></dl><p class="fact">几乎没有大气保温，昼夜温差接近 600 °C。</p>
+</article>
+<article id="venus" class="card venus">
+<div class="cardhead"><div><span class="number">02 · VENUS</span><h2>金星</h2><p class="kind">类地行星</p></div><span class="planet" aria-hidden="true" style="--light:#f4df9d;--dark:#977039"></span></div>
+<dl><div><dt>距太阳（约）</dt><dd>1.08 亿 km</dd></div><div><dt>赤道直径</dt><dd>12,104 km</dd></div><div><dt>公转周期</dt><dd>约 225 天</dd></div></dl><p class="fact">浓厚的二氧化碳大气造成极强温室效应，表面温度约 464 °C。</p>
+</article>
+<article id="earth" class="card earth">
+<div class="cardhead"><div><span class="number">03 · EARTH</span><h2>地球</h2><p class="kind">类地行星</p></div><span class="planet" aria-hidden="true" style="--light:#78b5d7;--dark:#1b4878"></span></div>
+<dl><div><dt>距太阳（约）</dt><dd>1.50 亿 km</dd></div><div><dt>赤道直径</dt><dd>12,756 km</dd></div><div><dt>公转周期</dt><dd>365.2 天</dd></div></dl><p class="fact">地表约 71% 为海洋，是目前已知唯一存在生命的行星。</p>
+</article>
+<article id="mars" class="card mars">
+<div class="cardhead"><div><span class="number">04 · MARS</span><h2>火星</h2><p class="kind">类地行星</p></div><span class="planet" aria-hidden="true" style="--light:#eeb18b;--dark:#914f35"></span></div>
+<dl><div><dt>距太阳（约）</dt><dd>2.28 亿 km</dd></div><div><dt>赤道直径</dt><dd>6,792 km</dd></div><div><dt>公转周期</dt><dd>约 687 天</dd></div></dl><p class="fact">地表富含氧化铁，奥林匹斯山是太阳系中最高的火山。</p>
+</article>
+<article id="jupiter" class="card jupiter">
+<div class="cardhead"><div><span class="number">05 · JUPITER</span><h2>木星</h2><p class="kind">气态巨行星</p></div><span class="planet" aria-hidden="true" style="--light:#e0bda5;--dark:#9b6956"></span></div>
+<dl><div><dt>距太阳（约）</dt><dd>7.79 亿 km</dd></div><div><dt>赤道直径</dt><dd>142,984 km</dd></div><div><dt>公转周期</dt><dd>11.9 年</dd></div></dl><p class="fact">大红斑是一场持续了很长时间的巨大风暴。</p>
+</article>
+<article id="saturn" class="card saturn">
+<div class="cardhead"><div><span class="number">06 · SATURN</span><h2>土星</h2><p class="kind">气态巨行星</p></div><span class="planet" aria-hidden="true" style="--light:#f3d9a4;--dark:#977747"></span></div>
+<dl><div><dt>距太阳（约）</dt><dd>14.3 亿 km</dd></div><div><dt>赤道直径</dt><dd>120,536 km</dd></div><div><dt>公转周期</dt><dd>29.4 年</dd></div></dl><p class="fact">以醒目的光环闻名；环的主体由冰和岩石颗粒组成。</p>
+</article>
+<article id="uranus" class="card uranus">
+<div class="cardhead"><div><span class="number">07 · URANUS</span><h2>天王星</h2><p class="kind">冰巨星</p></div><span class="planet" aria-hidden="true" style="--light:#aee1df;--dark:#4b9caa"></span></div>
+<dl><div><dt>距太阳（约）</dt><dd>28.7 亿 km</dd></div><div><dt>赤道直径</dt><dd>51,118 km</dd></div><div><dt>公转周期</dt><dd>83.7 年</dd></div></dl><p class="fact">自转轴倾角约 97.8°，几乎是侧躺着绕太阳运行。</p>
+</article>
+<article id="neptune" class="card neptune">
+<div class="cardhead"><div><span class="number">08 · NEPTUNE</span><h2>海王星</h2><p class="kind">冰巨星</p></div><span class="planet" aria-hidden="true" style="--light:#819aeb;--dark:#3057b4"></span></div>
+<dl><div><dt>距太阳（约）</dt><dd>45.2 亿 km</dd></div><div><dt>赤道直径</dt><dd>49,528 km</dd></div><div><dt>公转周期</dt><dd>163.7 年</dd></div></dl><p class="fact">大气中可出现超过 2,000 km/h 的强风。</p>
+</article>
+</div></main><footer>资料沿用 ORBIT 行星知识卡中的 NASA NSSDCA 行星事实表数值（距离为约数）。<br><a href="https://nssdc.gsfc.nasa.gov/planetary/factsheet/">NASA 行星事实表</a> · <a href="./">返回 3D 首页</a></footer>
+</div></body></html>

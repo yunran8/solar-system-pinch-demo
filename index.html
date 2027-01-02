@@ -416,9 +416,17 @@
         </div>
 
         <div class="intro-actions">
-          <button id="startMouse" class="primary"><span class="cta-icon" aria-hidden="true">↗</span><span>开始探索<small>鼠标 / 触屏</small></span></button>
-          <button id="startCam" class="secondary"><span class="camera-icon" aria-hidden="true">◉</span><span>用手势操控<small>开启摄像头并校准</small></span></button>
+          <button id="startMouse" class="primary" disabled><span class="cta-icon" aria-hidden="true">↗</span><span>开始探索<small>鼠标 / 触屏</small></span></button>
+          <button id="startCam" class="secondary" disabled><span class="camera-icon" aria-hidden="true">◉</span><span>用手势操控<small>开启摄像头并校准</small></span></button>
         </div>
+        <section id="startupFallback" class="startup-fallback" hidden aria-labelledby="startupFallbackTitle">
+          <h2 id="startupFallbackTitle">暂时无法启动三维探索</h2>
+          <p id="startupFallbackMessage" role="status"></p>
+          <a class="fallback-cta" href="./lite.html">进入轻量探索模式 <span aria-hidden="true">→</span></a>
+          <a class="fallback-retry" href="./">重新尝试 3D</a>
+        </section>
+        <a id="liteGuideLink" class="lite-guide-link" href="./lite.html">只看行星知识卡 · 无需 WebGL <span aria-hidden="true">→</span></a>
+        <noscript><p>当前浏览器未启用 JavaScript，可直接打开上方轻量探索模式。</p></noscript>
         <p class="intro-privacy"><span aria-hidden="true">⌁</span> 摄像头画面不上传；任务进度和手账只保存在此浏览器。</p>
         <p class="intro-value">自己编排星际航线 · 带着科学问题探索 · 导出观察报告</p>
 
@@ -512,6 +520,6 @@
 </aside>
 <div id="errbox" hidden></div>
 
-<script type="module" src="./js/main.js"></script>
+<script type="module" src="./js/startup.js"></script>
 </body>
 </html>

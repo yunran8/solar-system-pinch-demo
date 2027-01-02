@@ -2441,3 +2441,25 @@ body.ground:not(.rover-active) #hintbar { bottom: clamp(238px, 30vh, 270px); }
 }
 .tool-btn:hover { color: var(--gold); border-color: var(--gold-dim); }
 .tool-btn[disabled] { opacity: 0.5; cursor: default; }
+
+
+/* 3D 初始化失败时保留可访问的知识入口，不影响正常探索界面。 */
+.lite-guide-link { display: inline-block; margin-top: 14px; color: var(--gold); font-size: 12px; text-decoration: none; }
+.lite-guide-link:hover { text-decoration: underline; }
+.intro-actions button:disabled { opacity: .6; cursor: wait; }
+#intro.render-failed .intro-layout { display: block; }
+#intro.render-failed .intro-hero { max-width: 670px; }
+#intro.render-failed .intro-actions,
+#intro.render-failed .intro-stats,
+#intro.render-failed .intro-privacy,
+#intro.render-failed .intro-value,
+#intro.render-failed .gesture-guide,
+#intro.render-failed .mission-board,
+#intro.render-failed .intro-catalog,
+#intro.render-failed .lite-guide-link { display: none; }
+.startup-fallback { margin: 26px 0; padding: clamp(18px, 4vw, 26px); border: 1px solid rgba(240, 201, 135, .35); background: rgba(20, 29, 45, .75); border-radius: 16px; }
+.startup-fallback h2 { margin: 0; color: var(--gold); font-size: 20px; }
+.startup-fallback p { color: #e8e2d6; font-size: 14px; line-height: 1.8; margin: 12px 0 18px; }
+.fallback-cta, .fallback-retry { display: inline-flex; align-items: center; gap: 8px; margin: 0 12px 10px 0; padding: 12px 16px; border-radius: 9px; text-decoration: none; font-size: 13px; }
+.fallback-cta { background: #f0c987; color: #251b10; font-weight: 650; }
+.fallback-retry { color: #e8e2d6; border: 1px solid rgba(190, 210, 240, .25); }
